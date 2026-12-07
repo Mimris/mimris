@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useDispatch, useSelector } from 'react-redux';
 import { useRouter } from 'next/router';
-import Modelling from '../components/Modelling';
+import Modelling from '../standalone/StandaloneModelling';
 import Layout from '../components/Layout';
 import { searchGithub } from '../components/githubServices/githubService';
 import { InitialState } from '../reducers/reducer';
@@ -20,6 +20,7 @@ import { saveRemoteUniverseProject } from '../components/utils/remoteUniversePro
 import { normalizeMetisScope, setActiveMetisScope } from '../components/utils/workspaceMetisResolver.js';
 import { buildUniverseStateFromLegacy, selectMimrisCompatibilityProps, setUniverseState, setUniverseUser } from '../sharedUniverse';
 import { MEMORY_STATE_STORAGE_KEY, persistMemoryState } from '../components/utils/memoryStateStorage';
+import { hydrateRemoteMetisReferences } from '../components/utils/remoteMetisHydration.js';
 
 const page = () => {
     const dispatch = useDispatch();
@@ -51,7 +52,6 @@ const page = () => {
         for (let index = 0; index < 6; index += 1) {
             const record = asRecord(current);
             if (!record || Object.keys(record).length === 0) break;
-            if (isWorkspaceUniverseSnapshot(record)) return record;
             if (Array.isArray(record.models) || Array.isArray(record.metamodels)) return record;
             if (record.metis && typeof record.metis === 'object') {
                 current = record.metis;
@@ -61,6 +61,7 @@ const page = () => {
                 current = record.payload;
                 continue;
             }
+            if (isWorkspaceUniverseSnapshot(record)) return record;
             return record;
         }
         return asRecord(current);
@@ -267,17 +268,24 @@ const page = () => {
         }
         return `${prefix} URI: ${remoteUri}`;
     };
-    const buildRemoteMetisState = (metisPayload: any, options: { universeId?: string; universeSlug?: string; baseUrl?: string; metisScope?: string; remoteUri?: string }) => {
+    const buildRemoteMetisState = (metisPayload: any, options: { universeId?: string; universeSlug?: string; baseUrl?: string; metisScope?: string; remoteUri?: string; focusQuery?: RemoteMetisFocusQuery }) => {
         const resolvedMetisPayload = unwrapRemotePayload(metisPayload);
         const normalizedMetis = {
             ...InitialState.phData?.metis,
             ...resolvedMetisPayload,
         };
-        const models = normalizeModels(normalizedMetis.models);
-        const metamodels = normalizeModels(normalizedMetis.metamodels);
-        const requestedModelRef = readShareQueryValue(normalizedMetis.currentModelRef);
-        const requestedModelviewRef = readShareQueryValue(normalizedMetis.currentModelviewRef);
-        const requestedMetamodelRef = readShareQueryValue(normalizedMetis.currentMetamodelRef);
+        const remoteMetamodels = normalizeModels(resolvedMetisPayload.metamodels);
+        const metamodels = remoteMetamodels.length > 0
+            ? remoteMetamodels
+            : normalizeModels(InitialState.phData?.metis?.metamodels);
+        const hydratedMetis = hydrateRemoteMetisReferences(normalizedMetis, metamodels);
+        const models = normalizeModels(hydratedMetis.models);
+        const requestedModelRef = readShareQueryValue(options.focusQuery?.currentModelRef) ||
+            readShareQueryValue(normalizedMetis.currentModelRef);
+        const requestedModelviewRef = readShareQueryValue(options.focusQuery?.currentModelviewRef) ||
+            readShareQueryValue(normalizedMetis.currentModelviewRef);
+        const requestedMetamodelRef = readShareQueryValue(options.focusQuery?.currentMetamodelRef) ||
+            readShareQueryValue(normalizedMetis.currentMetamodelRef);
         const resolvedModel =
             models.find((model: any) => model?.id === requestedModelRef || model?.name === requestedModelRef) ||
             models.find((model: any) => requestedMetamodelRef && model?.metamodelRef === requestedMetamodelRef) ||
@@ -295,7 +303,7 @@ const page = () => {
                 ...InitialState.phData,
                 ...phData,
                 metis: {
-                    ...normalizedMetis,
+                    ...hydratedMetis,
                     models,
                     metamodels,
                 },
@@ -391,6 +399,7 @@ const page = () => {
                             baseUrl: options.baseUrl,
                             metisScope: options.metisScope,
                             remoteUri,
+                            focusQuery: options.focusQuery,
                         });
 
                     clearStoredFocusModel();
@@ -444,6 +453,7 @@ const page = () => {
                 baseUrl: options.baseUrl,
                 metisScope: options.metisScope,
                 remoteUri,
+                focusQuery: options.focusQuery,
             });
 
         clearStoredFocusModel();
@@ -969,7 +979,7 @@ const page = () => {
             }}
         >
             <div className="workarea p-1 w-100 position-relative" style={{ backgroundColor: "#bcc" }}>
-                {canSaveFocusedModelToWorkspace && (
+                {canSaveFocusedModelToWorkspace && shouldRenderModel && (
                     <div className="px-1 py-0 small text-muted d-flex gap-1 align-items-center" style={{ backgroundColor: 'rgba(255,255,255,0.82)' }}>
                         <button
                             type="button"

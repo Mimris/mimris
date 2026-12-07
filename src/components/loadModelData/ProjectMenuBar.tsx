@@ -123,12 +123,13 @@ export const ProjectMenuBar = (props: any) => {
         }
     }
 
-    const handleReadProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const handleReadProjectFile = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'world' | 'legacy') => {
         const file = e.currentTarget.files?.[0];
         e.currentTarget.value = '';
         if (!file) return;
         try {
-            await files.importFile(file, 'model');
+            if (kind === 'world') await files.openWorld(file);
+            else await files.importFile(file, 'model');
             if (router.pathname !== '/modelling') void router.push('/modelling');
         } catch (problem) {
             window.alert(problem instanceof Error ? problem.message : 'The selected file could not be opened.');
@@ -481,14 +482,14 @@ export const ProjectMenuBar = (props: any) => {
                 data-toggle="tooltip"
                 data-placement="top"
                 data-bs-html="true"
-                title="Click here to Open a Project file from local file system"
+                title="Open an AI Workspace World JSON file"
                 onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
                     handleOpenFile();
                 }}
             >
-                <i className="fa fa-folder fa-lg pe-2 me-4"></i>Open local file
+                <i className="fa fa-folder fa-lg pe-2 me-2" aria-hidden="true"></i>Open World…
             </button>
         </>
     )
@@ -855,7 +856,7 @@ export const ProjectMenuBar = (props: any) => {
                     event.currentTarget.value = '';
                 }}
                 onChange={(e) => {
-                    void handleReadProjectFile(e);
+                    void handleReadProjectFile(e, 'world');
                 }}
             />
             <div
@@ -936,7 +937,7 @@ export const ProjectMenuBar = (props: any) => {
                         </div>
                         <div className="modal-body">
                             <div className="input text-primary" style={{ maxHeight: "32px", backgroundColor: "transparent" }} data-bs-toggle="tooltip" data-bs-placement="top" title="Choose a local Project file to load">
-                                <input className="select-input" type="file" accept=".json" onChange={(e) => void handleReadProjectFile(e)} style={{ width: "580px" }} />
+                                <input className="select-input" type="file" accept=".json" onChange={(e) => void handleReadProjectFile(e, 'legacy')} style={{ width: "580px" }} />
                             </div>
                         </div>
                         <div className="modal-footer">

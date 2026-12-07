@@ -130,6 +130,18 @@ export function queueObjectViewDispatch(instance: any, dispatch: any, data: any,
   }, 0);
 }
 
+function preserveLiveRelationshipAppearance(data: any, diagram: any) {
+  const liveData = diagram?.model?.findLinkDataForKey?.(data.id);
+  if (!liveData) return data;
+  const liveView = liveData.relshipview;
+  if (liveView?.appearanceMode === 'inherit') {
+    const next = { ...data, appearanceMode: 'inherit', appearanceOverrides: { ...liveView.appearanceOverrides } };
+    delete next.textscale;
+    return next;
+  }
+  return liveData.textscale === undefined ? data : { ...data, textscale: liveData.textscale };
+}
+
 export function queueRelshipViewDispatch(instance: any, dispatch: any, data: any, diagram?: any) {
   if (!instance || instance.__viewDispatchDisposed || typeof dispatch !== "function" || !data?.id) return;
   if (!(instance as any).__queuedRelshipViewDispatches) {
@@ -150,7 +162,10 @@ export function queueRelshipViewDispatch(instance: any, dispatch: any, data: any
     (instance as any).__queuedRelshipViewDispatchTimer = null;
     pendingQueue.forEach((payload) => {
       try {
-        dispatch({ type: 'UPDATE_RELSHIPVIEW_PROPERTIES', data: safeJsonCloneForDispatch(payload) });
+        dispatch({
+          type: 'UPDATE_RELSHIPVIEW_PROPERTIES',
+          data: safeJsonCloneForDispatch(preserveLiveRelationshipAppearance(payload, storedDiagram)),
+        });
 
         // CRITICAL: Update myMetis links with new data
         if (instance.state?.myMetis?.gojsModel?.links) {
@@ -179,7 +194,12 @@ export function queueRelshipViewDispatch(instance: any, dispatch: any, data: any
     if (instance && typeof instance.setState === 'function' && instance.state?.myMetis?.gojsModel) {
       const links = instance.state.myMetis.gojsModel.links;
       if (Array.isArray(links)) {
-        instance.setState({ linkDataArray: [...links], skipsDiagramUpdate: true });
+        const linkDataArray = links.map((link: any) => {
+          const key = link.key || link.id || link.relviewRef;
+          const live = storedDiagram?.model?.findLinkDataForKey?.(key);
+          return live ? { ...link, ...live } : link;
+        });
+        instance.setState({ linkDataArray, skipsDiagramUpdate: true });
       }
     }
 
@@ -231,7 +251,10 @@ export function flushQueuedDiagramDispatches(instance: any, dispatch: any) {
   (instance as any).__queuedRelshipViewDispatches = new Map();
   pendingRelQueue.forEach((payload) => {
     try {
-      dispatch({ type: 'UPDATE_RELSHIPVIEW_PROPERTIES', data: safeJsonCloneForDispatch(payload) });
+      dispatch({
+        type: 'UPDATE_RELSHIPVIEW_PROPERTIES',
+        data: safeJsonCloneForDispatch(preserveLiveRelationshipAppearance(payload, pendingRelQueue.__diagram)),
+      });
     } catch (_) {
     }
   });

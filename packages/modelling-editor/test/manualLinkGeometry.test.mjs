@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as go from 'gojs';
-import { getPreservedRouting, sanitizeModifiedLinkDataForReact, reanchorManualLinkPoints, shiftManualLinkEndpointSegments } from '@mimris/modelling-editor/gojs';
+import { PreservedSelfLink, getPreservedRouting, sanitizeModifiedLinkDataForReact, reanchorManualLinkPoints, shiftManualLinkEndpointSegments } from '@mimris/modelling-editor/gojs';
 
 test('routing enum and saved-string values preserve the first supported routing', () => {
   assert.equal(getPreservedRouting('unknown', go.Link.Orthogonal, 'Normal'), 'Orthogonal');
@@ -33,9 +33,59 @@ test('joint endpoint movement translates the whole manual route without mutating
 
 test('endpoint reanchoring preserves orthogonal segment direction and untouched interior bends', () => {
   const points = [0, 0, 10, 0, 10, 20, 30, 20];
-  const link = { fromNode: { port: {} }, toNode: { port: {} }, getLinkPointFromPoint(_node, _port, _current, _adjacent, from, output) { output.x = from ? 2 : 32; output.y = from ? 3 : 23; } };
+  const port = { getDocumentPoint: () => new go.Point() };
+  const link = { isOrthogonal: true, fromNode: { port }, toNode: { port }, getLinkPointFromPoint(_node, _port, _current, _adjacent, from, output) { output.x = from ? 2 : 32; output.y = from ? 3 : 23; } };
   assert.deepEqual(reanchorManualLinkPoints(link, points), [2, 3, 10, 3, 10, 23, 32, 23]);
   assert.deepEqual(reanchorManualLinkPoints(link, points, { anchorFrom: false }), [0, 0, 10, 0, 10, 23, 32, 23]);
   assert.deepEqual(points, [0, 0, 10, 0, 10, 20, 30, 20]);
   assert.equal(reanchorManualLinkPoints(link, null), null);
+});
+
+test('endpoint reanchoring keeps all collinear stubs and projects toward the saved side', () => {
+  const calls = [];
+  const port = { getDocumentPoint: () => new go.Point(7, 50) };
+  const link = {
+    fromNode: { port },
+    isOrthogonal: true,
+    getLinkPointFromPoint(_node, _port, center, toward, _from, output) {
+      calls.push([center.x, center.y, toward.x, toward.y]);
+      output.setTo(10, 50);
+    },
+  };
+  const original = [0, 0, 15, 0, 30, 0, 30, 90, 50, 90];
+  assert.deepEqual(reanchorManualLinkPoints(link, original), [10, 50, 15, 50, 30, 50, 30, 90, 50, 90]);
+  assert.deepEqual(calls, [[7, 50, 100007, 50]]);
+});
+
+test('saved self-link points survive GoJS route invalidation and persisted view JSON reload', () => {
+  const points = [40, 10, 70, 10, 70, -30, 20, -30, 20, 0];
+  const createDiagram = model => {
+    const diagram = new go.Diagram();
+    diagram.nodeTemplate = new go.Node('Auto').add(new go.Shape('Rectangle', {
+      width: 40, height: 20, portId: '', fromLinkable: true, toLinkable: true,
+      fromLinkableSelfNode: true, toLinkableSelfNode: true,
+    }));
+    diagram.linkTemplate = new PreservedSelfLink({ routing: go.Link.Orthogonal }).add(new go.Shape());
+    diagram.model = model;
+    diagram.nodes.each(node => {
+      node.location = new go.Point(0, 0);
+      node.ensureBounds();
+    });
+    return diagram;
+  };
+  const model = new go.GraphLinksModel([{ key: 'node' }], [
+    { from: 'node', to: 'node', __manualPath: true, points },
+  ]);
+  const original = createDiagram(model);
+  // Mimris persists its view data as plain JSON, including the manual-path marker.
+  const reopened = createDiagram(new go.GraphLinksModel(
+    JSON.parse(JSON.stringify(model.nodeDataArray)),
+    JSON.parse(JSON.stringify(model.linkDataArray)),
+  ));
+  for (const diagram of [original, reopened]) {
+    const link = diagram.links.first();
+    link.invalidateRoute();
+    link.updateRoute();
+    assert.deepEqual(link.points.toArray().flatMap(point => [point.x, point.y]), points);
+  }
 });

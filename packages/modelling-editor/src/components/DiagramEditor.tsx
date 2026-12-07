@@ -7,13 +7,16 @@
 import { normalizeEmptyBooleanFieldsInPlace } from '../runtime/paletteData.js';
 import { getNodeIdentityAliases as getDiagramNodeAliases, releaseNodeDragProtection } from '../gojs/nodeIdentity.js';
 import * as go from 'gojs';
+import { SelfLinkingTool } from '../gojs/SelfLinkingTool.js';
+import { SelfLinkReshapingTool } from '../gojs/SelfLinkReshapingTool.js';
+import { reanchorManualLinkPoints } from '../gojs/manualLinkGeometry.js';
 import { installGeometryHistory } from '../gojs/geometryHistory.js';
 import { ReactDiagram } from 'gojs-react';
 import React from 'react';
 import RegexParser from 'regex-parser';
 
 import { applyRelationshipTypeDraft } from '../runtime/relationshipTypeEditor.js';
-import { setAppearanceOverride } from '@mimris/modelling-core';
+import { resolveAppearance, setAppearanceOverride } from '@mimris/modelling-core';
 import { applyDropLayout, deriveDropLayoutConfig } from '../gojs/DropLayoutManager.js';
 import { iconList, imageLibrary } from '../runtime/assetCatalog.js';
 import { laneMemberGeometryPatch } from '../gojs/laneContent.js';
@@ -425,7 +428,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
           try { linkData.routing = preservedRouting; } catch (_err) {}
         }
         try { link.routing = uit.getRouting(preservedRouting); } catch (_) {}
-        try { link.adjusting = go.Link.End; } catch (_) {}
+        try { link.adjusting = link.fromNode === link.toNode ? go.Link.None : go.Link.End; } catch (_) {}
       }
       try { diagram.model.setDataProperty(linkData, "points", points); } catch (_) {
         try { linkData.points = points; } catch (_err) {}
@@ -508,7 +511,16 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
                   const incomingLoc = String(value || '');
                   const lockedLoc = String(lock.loc || '');
                   if (incomingLoc && lockedLoc && incomingLoc !== lockedLoc) {
-                    return;
+                    const liveNode = diagram.findNodeForKey(data.key);
+                    const liveLoc = liveNode ? `${liveNode.location.x} ${liveNode.location.y}` : '';
+                    // A two-way location binding reports the node's current
+                    // position. Accept a new drag even while the previous
+                    // drop's replay lock is still active.
+                    if (incomingLoc !== liveLoc) return;
+                    ids.forEach((id) => {
+                      const entry = lockMap.get(id);
+                      if (entry) entry.loc = incomingLoc;
+                    });
                   }
                 } else {
                   ids.forEach((id) => {
@@ -677,6 +689,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
   }
 
   public componentDidUpdate(prevProps: DiagramProps) {
+    this.myMetis = this.props.myMetis;
     if (
       prevProps.phFocus?.focusObject?.id !== this.props.phFocus?.focusObject?.id ||
       prevProps.phFocus?.focusObjectview?.id !== this.props.phFocus?.focusObjectview?.id ||
@@ -1883,7 +1896,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
           return { selectedData: draft.selectedData };
     });
 
-    uim.handleInputChange(this.myMetis, props, value);
+    uim.handleInputChange(this.props.myMetis, props, value);
   }
 
   /**
@@ -1979,6 +1992,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
             // Continuous dragging is expected in the modeller; grid snapping makes
             // groups/containers feel delayed and stepwise after they have been dropped.
             "draggingTool.isGridSnapEnabled": false,
+            linkingTool: new SelfLinkingTool(),
             "linkingTool.portGravity": 50,  // distance from port edge that still snaps to it (bigger = easier linking)
             "linkingTool.archetypeLinkData": {
               "key": utils.createGuid(),
@@ -1995,6 +2009,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
               $(go.Shape, "Diamond", { segmentIndex: 0, cursor: "pointer", desiredSize: new go.Size(8, 8), fill: "tomato", stroke: "darkred" }),
             "relinkingTool.toHandleArchetype":
               $(go.Shape, "Diamond", { segmentIndex: -1, cursor: "pointer", desiredSize: new go.Size(8, 8), fill: "darkred", stroke: "tomato" }),
+            linkReshapingTool: new SelfLinkReshapingTool(),
             "linkReshapingTool.handleArchetype":
               $(go.Shape, "Diamond", { desiredSize: new go.Size(7, 7), fill: "lightblue", stroke: "deepskyblue" }),
             allowDrop: true,  // must be true to accept drops from the Palette
@@ -2064,50 +2079,6 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	        }
 	      }
 
-	      private captureLinkRoutesAtDragStart() {
-	        this.linkRoutesAtDragStart.clear();
-	        this.linkRouteEndpointsAtDragStart.clear();
-	        const draggedParts = this.draggedParts;
-	        const nodes = new go.Set<go.Node>();
-	        const nodeKeys = new Set<string>();
-	        const collectNodes = (part: go.Part) => {
-	          if (part instanceof go.Node && !(part instanceof go.Group)) nodes.add(part);
-	          if (!(part instanceof go.Group)) return;
-	          part.memberParts.each((member: go.Part) => collectNodes(member));
-	        };
-	        for (let it = draggedParts?.iterator; it?.next();) {
-	          collectNodes(it.key as go.Part);
-	        }
-	        nodes.each((part: go.Node) => {
-	          if (part.data?.key !== undefined && part.data?.key !== null) {
-	            nodeKeys.add(String(part.data.key));
-	          }
-	          part.linksConnected.each((link: go.Link) => {
-	            const key = link.data?.key;
-	            if (!key || this.linkRoutesAtDragStart.has(String(key))) return;
-	            if (link.routing !== go.Link.Orthogonal && link.routing !== go.Link.AvoidsNodes) return;
-	            const points: number[] = [];
-	            try {
-	              for (let pt = link.points.iterator; pt?.next();) {
-	                const point = pt.value;
-	                if (point && Number.isFinite(point.x) && Number.isFinite(point.y)) {
-	                  points.push(point.x, point.y);
-	                }
-	              }
-	            } catch (_) { }
-	            if (points.length >= 4) {
-	              const linkKey = String(key);
-	              this.linkRoutesAtDragStart.set(linkKey, points);
-	              this.linkRouteEndpointsAtDragStart.set(linkKey, {
-	                from: link.fromNode?.location?.copy() || null,
-	                to: link.toNode?.location?.copy() || null,
-	              });
-	            }
-	          });
-	        });
-	        if (this.diagram) (this.diagram as any).__effectiveDraggedNodeKeys = nodeKeys;
-	      }
-
 	      // A reshaped link belongs to the user, not to the router.  Capture it at
 	      // drag start for every node (not just Lane members), before GoJS gets a
 	      // chance to replace its bends with an automatic route.
@@ -2121,20 +2092,26 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	            : new Map<string, number[]>();
 	        const nodes = new go.Set<go.Node>();
 	        const collectNodes = (part: go.Part) => {
-	          if (part instanceof go.Node && !(part instanceof go.Group)) nodes.add(part);
+	          if (part instanceof go.Node) nodes.add(part);
 	          if (part instanceof go.Group) part.memberParts.each((member: go.Part) => collectNodes(member));
 	        };
 	        for (let it = this.draggedParts?.iterator; it?.next();) collectNodes(it.key as go.Part);
+	        (diagram as any).__effectiveDraggedNodeKeys = new Set(
+	          nodes.toArray().map(node => String(node.key))
+	        );
 	        nodes.each((node: go.Node) => {
 	          node.linksConnected.each((link: go.Link) => {
 	            const key = link.data?.key;
 	            const relview = link.data?.relshipview;
 	            const linkKey = String(key || "");
 	            const cachedPoints = reshapedRoutes.get(linkKey);
-	            if (!key || routes.has(linkKey) ||
-	              (!link.data?.__manualPath && !relview?.__manualPath && !cachedPoints)) return;
+	            const manual = link.data?.__manualPath ?? relview?.__manualPath;
+	            const isSelfLoop = link.fromNode && link.fromNode === link.toNode;
+	            if (!key || routes.has(linkKey) || (!isSelfLoop && !manual && !cachedPoints)) return;
 	            const readPoints = (source: any): number[] => {
-	              if (Array.isArray(source)) return source.filter((value: any) => Number.isFinite(value));
+	              if (Array.isArray(source)) {
+	                return source.length % 2 === 0 && source.every(Number.isFinite) ? source : [];
+	              }
 	              const result: number[] = [];
 	              try {
 	                for (let pointIt = source?.iterator; pointIt?.next();) {
@@ -2147,7 +2124,10 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	            // React/model reconciliation can have already recalculated the
 	            // live GoJS route by this point. The saved relationship route is
 	            // the authoritative source for a link marked as manually shaped.
-	            const points = [cachedPoints, link.data?.points, relview?.points, link.points]
+	            const sources = manual || cachedPoints
+	              ? [cachedPoints, link.data?.points, relview?.points, link.points]
+	              : [link.points];
+	            const points = sources
 	              .map(readPoints)
 	              .find((candidate) => candidate.length >= 4) || [];
             if (points.length < 4) return;
@@ -2177,34 +2157,6 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	        }
 	      }
 
-	      private reanchorRouteToCurrentEndpoints(link: go.Link, source: number[]): number[] {
-	        const points = [...source];
-	        if (points.length < 4) return points;
-	        const anchor = (isFrom: boolean) => {
-	          const node = isFrom ? link.fromNode : link.toNode;
-	          const port = (isFrom ? link.fromPort : link.toPort) || node?.port || node;
-	          if (!node || !port) return;
-	          const endpoint = isFrom ? 0 : points.length - 2;
-	          const adjacent = isFrom ? 2 : points.length - 4;
-	          const current = new go.Point(points[endpoint], points[endpoint + 1]);
-	          const next = new go.Point(points[adjacent], points[adjacent + 1]);
-	          const anchored = current.copy();
-	          try {
-	            link.getLinkPointFromPoint(node, port as go.GraphObject, current, next, isFrom, anchored);
-	            points[endpoint] = anchored.x;
-	            points[endpoint + 1] = anchored.y;
-	            if (Math.abs(next.y - current.y) <= Math.abs(next.x - current.x)) {
-	              points[adjacent + 1] = anchored.y;
-	            } else {
-	              points[adjacent] = anchored.x;
-	            }
-	          } catch (_) { }
-	        };
-	        anchor(true);
-	        anchor(false);
-	        return points;
-	      }
-
 	      private keepLinkRoutesDuringDrag() {
 	        const diagram = this.diagram;
 	        this.linkRoutesAtDragStart.forEach((points, key) => {
@@ -2221,13 +2173,15 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	            Math.abs(fromDelta.x - toDelta.x) < 0.01 && Math.abs(fromDelta.y - toDelta.y) < 0.01;
 	          const anchored = movesTogether
 	            ? points.map((value, index) => value + (index % 2 === 0 ? fromDelta!.x : fromDelta!.y))
-	            : this.reanchorRouteToCurrentEndpoints(link, points);
+	            : (reanchorManualLinkPoints(link, points) || points);
 	          try {
 	            const list = new go.List<go.Point>();
 	            for (let i = 0; i + 1 < anchored.length; i += 2) {
 	              list.add(new go.Point(anchored[i], anchored[i + 1]));
 	            }
 	            link.points = list;
+	            const preview = (diagram as any).__manualLinkMovePreview;
+	            if (preview instanceof Map) preview.set(key, [...anchored]);
 	          } catch (_) { }
 	        });
 	      }
@@ -2399,117 +2353,20 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	        if (diagram && swimlaneDrag) {
 	          this.captureLaneContentAtDragStart(diagram);
 	        }
-	        if (diagram && swimlaneDrag) {
-	          // Pool/Lane drags translate many endpoints together. Keep their
-	          // preview route only for that container operation. For an ordinary
-	          // node drag GoJS must own live endpoint attachment at all times.
-	          this.captureLinkRoutesAtDragStart();
-	          (diagram as any).__preserveLinkRoutesDuringDrag = true;
-	          if (this.linkRoutesAtDragStart.size > 0) {
-	            (diagram as any).__manualLinkMovePreview = new Map(this.linkRoutesAtDragStart);
-	          }
-	        } else if (diagram) {
-	          this.linkRoutesAtDragStart.clear();
-	          this.linkRouteEndpointsAtDragStart.clear();
+	        this.linkRoutesAtDragStart.clear();
+	        this.linkRouteEndpointsAtDragStart.clear();
+	        if (diagram) {
 	          delete (diagram as any).__manualLinkMovePreview;
-	          delete (diagram as any).__effectiveDraggedNodeKeys;
 	          delete (diagram as any).__preserveLinkRoutesDuringDrag;
 	          this.captureManualLinkRoutesAtDragStart();
+	          (diagram as any).__linkRouteEndpointsBeforeMove = new Map(this.linkRouteEndpointsAtDragStart);
 	        }
 	        this.constraintLaneCache.clear();
-	      }
-
-	      override doMouseMove() {
-	        const diagram = this.diagram;
-	        if ((diagram as any)?.__preserveLinkRoutesDuringDrag) {
-	        try {
-	          const draggedParts = this.draggedParts;
-	          const existingPreview = (diagram as any)?.__manualLinkMovePreview;
-	          const manualLinkMovePreview =
-	            existingPreview instanceof Map && existingPreview.size > 0
-	              ? existingPreview
-	              : new Map<string, number[]>();
-	          if (!(existingPreview instanceof Map) || existingPreview.size === 0) {
-	          for (let it = draggedParts?.iterator; it?.next();) {
-	            const part = it.key as go.Part;
-	            if (!(part instanceof go.Node) || !part.data?.key) continue;
-	            part.linksConnected.each((link: go.Link) => {
-	              const linkKey = link?.data?.key;
-	              if (!linkKey) return;
-	              // Keep a route snapshot before GoJS moves the node. On drop, the
-	              // endpoint segments are re-anchored but the route's bends remain in
-	              // place, avoiding a visually unrelated automatic re-route.
-	              const points: number[] = [];
-	              try {
-	                for (let pt = link.points.iterator; pt?.next();) {
-	                  const point = pt.value;
-	                  if (point && typeof point.x === "number" && typeof point.y === "number") {
-	                    points.push(point.x, point.y);
-	                  }
-	                }
-	              } catch (_) {
-	              }
-	              if (points.length >= 4) {
-	                manualLinkMovePreview.set(String(linkKey), points);
-	              }
-	            });
-	          }
-	          }
-	          (diagram as any).__manualLinkMovePreview = manualLinkMovePreview;
-	        } catch (_) {
-	        }
-	        }
-	          // Temporary drag vibration tracing removed.
-	        super.doMouseMove();
 	      }
 
 	      override doDeactivate() {
 	        const diagram = this.diagram;
 	        try {
-	          if ((diagram as any)?.__preserveLinkRoutesDuringDrag) {
-	          try {
-	            const draggedParts = this.draggedParts;
-	            const existingPreview = (diagram as any)?.__manualLinkMovePreview;
-	            const manualLinkMovePreview =
-	              existingPreview instanceof Map && existingPreview.size > 0
-	                ? existingPreview
-	                : new Map<string, number[]>();
-	            if (!(existingPreview instanceof Map) || existingPreview.size === 0) {
-	            for (let it = draggedParts?.iterator; it?.next();) {
-	              const part = it.key as go.Part;
-	              if (!(part instanceof go.Node) || !part.data?.key) continue;
-	              part.linksConnected.each((link: go.Link) => {
-	                const linkKey = link?.data?.key;
-	                if (!linkKey) return;
-	                // Do not overwrite the pre-move snapshot captured by doMouseMove.
-	                const points: number[] = [];
-	                try {
-	                  for (let pt = link.points.iterator; pt?.next();) {
-	                    const point = pt.value;
-	                    if (point && typeof point.x === "number" && typeof point.y === "number") {
-	                      points.push(point.x, point.y);
-	                    }
-	                  }
-	                } catch (_) {
-	                }
-	                if (points.length >= 4) {
-	                  manualLinkMovePreview.set(String(linkKey), points);
-	                }
-	              });
-	            }
-	            }
-	            if (manualLinkMovePreview.size > 0) {
-	              (diagram as any).__manualLinkMovePreview = manualLinkMovePreview;
-	            }
-	          } catch (_) {
-	          }
-	          }
-	          try {
-	            if ((diagram as any)?.__manualLinkMovePreview instanceof Map &&
-	                (diagram as any).__manualLinkMovePreview.size === 0) {
-	              delete (diagram as any).__manualLinkMovePreview;
-	            }
-	          } catch (_) { }
 	          if (diagram) {
 	            try {
 	              (diagram as any).__suppressObjectSingleClickUntil = Math.max(
@@ -2903,6 +2760,19 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
           const nodeData = nodePart?.data || myDiagram.model.findNodeDataForKey(data.id);
 
           if (nodeData) {
+            let appearance: Record<string, unknown> | undefined;
+            const view = nodeData.objectview || this.props.myMetis?.findObjectView(data.id);
+            if (view && data.appearanceMode === 'inherit' && data.appearanceOverrides) {
+              view.typeview ||= nodeData.typeview || view.object?.type?.typeview;
+              view.appearanceMode = 'inherit';
+              view.appearanceOverrides = { ...data.appearanceOverrides };
+              appearance = resolveAppearance(view);
+              const mirror = this.props.myMetis?.gojsModel?.findNodeByViewId?.(data.id);
+              if (mirror && mirror !== nodeData) {
+                Object.assign(mirror, appearance);
+                mirror.objectview = view;
+              }
+            }
             // Skip undo/redo and prevent selection changes
             myDiagram.skipsUndoManager = true;
             const oldAllowSelect = myDiagram.allowSelect;
@@ -2913,7 +2783,11 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
               if (data.strokecolor !== undefined) m.set(nodeData, 'strokecolor', data.strokecolor);
               if (data.strokewidth !== undefined) m.set(nodeData, 'strokewidth', data.strokewidth);
               if (data.icon !== undefined) m.set(nodeData, 'icon', data.icon);
+              if (appearance) {
+                for (const [field, value] of Object.entries(appearance)) m.set(nodeData, field, value);
+              }
             }, null);
+            nodePart?.updateTargetBindings?.();
 
             if (data.icon !== undefined) {
               if (nodeData.objectview) nodeData.objectview.icon = data.icon;
@@ -3063,6 +2937,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
     myDiagram.dispatch = wrappedDispatch;
     myDiagram.handleOpenModal = this.handleOpenModal;
     myDiagram.handleCloseModal = this.handleCloseModal;
+    myDiagram.getCurrentMetis = () => this.props.myMetis;
     myDiagram.selectedOption = this.state.selectedOption;
     myDiagram.routing = go.Link.Normal;
     myDiagram.state = this.state;

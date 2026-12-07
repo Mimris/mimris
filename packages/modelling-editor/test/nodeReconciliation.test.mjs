@@ -80,6 +80,6 @@ test('standalone drag activation releases selection locks before GoJS activation
   const activation = source.slice(source.indexOf('override doActivate() {'), source.indexOf('override doDeactivate()', source.indexOf('override doActivate() {')));
   assert.ok(activation.indexOf('diagram?.selection.each(releasePart)') < activation.indexOf('super.doActivate()'));
   assert.ok(activation.includes('releaseNodeDragProtection(diagram, it.key?.data)'));
-  const capture = source.slice(source.indexOf('private captureLinkRoutesAtDragStart()'), source.indexOf('private reanchorRouteToCurrentEndpoints'));
+  const capture = source.slice(source.indexOf('private captureLinkRoutesAtDragStart()'), source.indexOf('private keepLinkRoutesDuringDrag'));
   assert.equal(capture.includes('releaseNodeDragProtection'), false);
 });

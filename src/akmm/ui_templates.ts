@@ -9,6 +9,7 @@ import * as jsn from './ui_json';
 import * as constants from './constants';
 import context from '../pages/context';
 import { BPMNLinkingTool, BPMNRelinkingTool, PoolLink } from './BPMNClasses.js';
+import { PreservedSelfLink } from '@mimris/modelling-editor/gojs';
 
 const $ = go.GraphObject.make;
 
@@ -183,6 +184,7 @@ function getLinkAdjusting(data: any, fallback: number): number {
     const isSelfLoop =
         (data?.from && data?.to && String(data.from) === String(data.to)) ||
         (data?.fromNode?.key && data?.toNode?.key && String(data.fromNode.key) === String(data.toNode.key));
+    if (isSelfLoop && (data?.__manualPath || data?.relshipview?.__manualPath)) return go.Link.None;
     if (Array.isArray(points) && points.length >= 4) {
         return isSelfLoop ? go.Link.None : go.Link.End;
     }
@@ -796,20 +798,15 @@ export function groupTop2(
 ) {
     const DEBUG_HIT_AREAS = false;
     const edgePortWidth = 12;
-    const edgePort = (
-        alignment: go.Spot,
-        alignmentFocus: go.Spot,
-        stretch: go.Stretch,
-        size: { width?: number; height?: number },
-        spot: go.Spot,
-    ) => $(go.Shape, "Rectangle",
+    // One default port must span the frame. Four ports with the same empty ID
+    // resolve to the last (right-hand) edge when a link is materialized.
+    const borderPort = () => $(go.Shape, "Rectangle",
         {
-            alignment,
-            alignmentFocus,
-            stretch,
-            ...size,
-            fill: DEBUG_HIT_AREAS ? "rgba(255, 0, 180, 0.18)" : "transparent",
-            stroke: DEBUG_HIT_AREAS ? "rgba(255, 0, 180, 0.5)" : null,
+            name: "CONTAINER_BORDER_PORT",
+            stretch: go.GraphObject.Fill,
+            fill: null,
+            stroke: DEBUG_HIT_AREAS ? "rgba(255, 0, 180, 0.5)" : "transparent",
+            strokeWidth: edgePortWidth,
             cursor: "alias",
             portId: "",
             fromLinkable: true,
@@ -818,8 +815,8 @@ export function groupTop2(
             toLinkable: true,
             toLinkableSelfNode: false,
             toLinkableDuplicates: true,
-            fromSpot: spot,
-            toSpot: spot,
+            fromSpot: go.Spot.AllSides,
+            toSpot: go.Spot.AllSides,
         },
     );
     const groupFocusStroke = (data: any) => {
@@ -957,6 +954,7 @@ export function groupTop2(
                 $(go.RowColumnDefinition, { row: 1, sizing: go.RowColumnDefinition.None }),
                 $(go.Shape, // the shape inside the shape
                     {
+                        name: "CONTAINER_INNER_FRAME",
                         row: 1,
                         fill: DEBUG_HIT_AREAS ? "rgba(0, 200, 80, 0.16)" : "rgba(128,128,128,0.33)",
                         stroke: DEBUG_HIT_AREAS ? "rgba(0, 120, 40, 0.35)" : "rgba(120,120,120,0.55)",
@@ -979,9 +977,12 @@ export function groupTop2(
                 $(go.Picture,
                     new go.Binding("source", "image", findImage),
                     {
+                        name: "CONTAINER_COLLAPSED_IMAGE",
                         row: 1,
                         stretch: go.GraphObject.Fill,
-                        margin: new go.Margin(2, 10, 5, 10),
+                        // Keep opaque image pixels inside the inner frame's
+                        // 3px inset and stroke, including at the top edge.
+                        margin: new go.Margin(5, 10, 5, 10),
                         alignment: go.Spot.Center,
                         imageStretch: go.GraphObject.Uniform,
                     },
@@ -991,12 +992,7 @@ export function groupTop2(
             ),
         ),
         ...(restrictBodyHitArea
-            ? [
-                edgePort(go.Spot.Top, go.Spot.Top, go.GraphObject.Horizontal, { height: edgePortWidth }, go.Spot.Top),
-                edgePort(go.Spot.Bottom, go.Spot.Bottom, go.GraphObject.Horizontal, { height: edgePortWidth }, go.Spot.Bottom),
-                edgePort(go.Spot.Left, go.Spot.Left, go.GraphObject.Vertical, { width: edgePortWidth }, go.Spot.Left),
-                edgePort(go.Spot.Right, go.Spot.Right, go.GraphObject.Vertical, { width: edgePortWidth }, go.Spot.Right),
-            ]
+            ? [borderPort()]
             : []),
     );
 }
@@ -4933,7 +4929,7 @@ export function getLinkTemplate(templateName: string, contextMenu: any, myMetis:
         return true;
     };
     const linkTemplate =
-        $(go.Link,
+        $(PreservedSelfLink,
             new go.Binding("deletable"),
             // new go.Binding("isLayoutPositioned", "isLayoutPositioned").makeTwoWay(), 
             { selectable: true },
@@ -5118,7 +5114,7 @@ export function addLinkTemplates(linkTemplateMap: string, contextMenu: any, myMe
     };
 
     const linkTemplate2 =      
-        $(go.Link,
+        $(PreservedSelfLink,
             new go.Binding("deletable"),
             { contextMenu: contextMenu },
             { selectable: true },
@@ -5228,7 +5224,7 @@ export function addLinkTemplates(linkTemplateMap: string, contextMenu: any, myMe
     addLinkTemplateName('linkTemplate2');
 
     const annotationLinkTemplate =
-        $(go.Link,
+        $(PreservedSelfLink,
         {
             contextMenu: contextMenu,
             reshapable: true, 
@@ -5270,7 +5266,7 @@ export function addLinkTemplates(linkTemplateMap: string, contextMenu: any, myMe
     if (debug) console.log('1514 linkTemplateMap, linkTemplateNames', linkTemplateMap, linkTemplateNames);
 
 	    const sequenceLinkTemplate = 
-	        $(go.Link,
+	        $(PreservedSelfLink,
 	        {
 	          contextMenu: contextMenu,
 	          routing: go.Link.Orthogonal,

@@ -201,6 +201,42 @@ export function handleInputChange(myMetis: akm.cxMetis, props: any, value: strin
     return Number.isFinite(numericValue) ? numericValue : rawValue;
   };
   const nextObjectviewValue = coerceNumericObjectviewValue(propname, value);
+  if (context?.what === 'editObjectview' && propname !== 'name') {
+    const diagram = context.myDiagram || myMetis.myDiagram;
+    const viewId = context.myContext?.objectview?.id || context.objectview?.id || obj?.objviewRef || obj?.key || obj?.id;
+    const view = myMetis.findObjectView(viewId) || context.myContext?.objectview || context.objectview;
+    if (view) {
+      const nextValue = propname === 'grabIsAllowed'
+        ? (value === true || value === 'true') : nextObjectviewValue;
+      view[propname] = nextValue;
+      if (view.appearanceMode) setAppearanceOverride(view, propname, nextValue);
+      myMetis.__editTracking ||= {};
+      myMetis.__editTracking[view.id] ||= {};
+      myMetis.__editTracking[view.id][propname] = true;
+
+      const part = diagram?.findNodeForKey?.(view.id);
+      if (part) {
+        // Notify GoJS before touching cached data: writing the field directly
+        // first makes setDataProperty see an unchanged value, losing bindings
+        // and template changes. The rendered Part is authoritative here.
+        diagram.model.commit((model: any) => {
+          model.setDataProperty(part.data, propname, nextValue);
+          model.setDataProperty(part.data, 'objectview', view);
+        }, 'edit-objectview-live');
+      }
+      const mirror = myMetis.gojsModel?.findNodeByViewId?.(view.id) ||
+        myMetis.gojsModel?.findNode?.(view.id);
+      if (mirror && mirror !== part?.data) mirror[propname] = nextValue;
+      if (myMetis.currentNode?.key === view.id && myMetis.currentNode !== part?.data)
+        myMetis.currentNode[propname] = nextValue;
+      // A template change can replace the Part, so look it up again.
+      diagram?.findNodeForKey?.(view.id)?.updateTargetBindings?.();
+      diagram?.requestUpdate?.();
+      const data = safeClone(new jsn.jsnObjectView(view));
+      diagram?.dispatch?.({ type: 'UPDATE_OBJECTVIEW_PROPERTIES', data });
+      return;
+    }
+  }
   const swimlaneCategory = String(obj?.template || obj?.category || '');
   const isSwimlaneRename =
     propname === 'name' &&
@@ -1589,6 +1625,7 @@ export function handleCloseModal(selectedData: any, props: any, modalContext: an
       const selObj = selectedData;
       const goNode = findGoNode(selObj.key);
       const objview =
+        myMetis.findObjectView(modalContext?.myContext?.objectview?.id || selObj.key || selObj.id) ||
         modalContext?.myContext?.objectview ||
         myModelview.findObjectView(selObj.key) ||
         goNode?.objectview ||
@@ -1694,7 +1731,7 @@ export function handleCloseModal(selectedData: any, props: any, modalContext: an
     }
     case "editObjectview": {
       // selObj is a node representing an object or an objectview
-      const selObj = selectedData;
+      const selObj = selectedData.key ? selectedData : { ...selectedData, key: selectedData.id };
       const goNode = findGoNode(selObj.key);
       const objview =
         modalContext?.myContext?.objectview ||
@@ -2315,7 +2352,7 @@ export function handleCloseModal(selectedData: any, props: any, modalContext: an
             relview = myModelview.findRelationshipView(selRel.key);
           if (relview) {
             for (let prop in reltypeview?.data) {
-              if (prop === 'class') continue;
+              if (prop === 'class' || touchedExplicitProps?.[prop] !== true) continue;
               try { relview[prop] = selRel[prop]; } catch {}
             }
             myMetis.addRelationshipView(relview);
@@ -2346,7 +2383,8 @@ export function handleCloseModal(selectedData: any, props: any, modalContext: an
           'toArrow',
           'fromArrowColor',
           'toArrowColor',
-        ].filter((prop) => isPersistableRelshipviewProp(prop, selRel?.[prop]))));
+        ].filter((prop) => touchedExplicitProps?.[prop] === true &&
+          isPersistableRelshipviewProp(prop, selRel?.[prop]))));
         
         // CRITICAL: Check if ANY properties actually changed before updating
         let hasChanges = false;
@@ -2407,17 +2445,38 @@ export function handleCloseModal(selectedData: any, props: any, modalContext: an
             }
           });
         }, 'editRelshipview-close');
+
+        // Drag persistence rebuilds React link data from the runtime GoJS mirror.
+        // Keep it in sync with the edited, effective values rather than letting
+        // a later node move restore its pre-dialog appearance.
+        for (const prop of relviewProps) {
+          goLink[prop] = data[prop];
+          if (goLink.data && goLink.data !== data) goLink.data[prop] = data[prop];
+        }
         
         removeEmptyOptionalRelshipviewFields(relview);
         removeEmptyOptionalRelshipviewFields(relview?.data);
         // NOTE: Properties already set in model.commit() above - no need to set again
         const nextRouting = relview?.routing || data?.routing || reltypeview?.data?.routing || "Normal";
         const nextCurve = relview?.curve || data?.curve || reltypeview?.data?.curve || "None";
-        if (nextRouting !== previousRouting || nextCurve !== previousCurve) {
-          try { relview.points = []; } catch (_) {}
-          try { if (relview?.data) relview.data.points = []; } catch (_) {}
+        if ((touchedExplicitProps.routing === true && nextRouting !== previousRouting) ||
+            (touchedExplicitProps.curve === true && nextCurve !== previousCurve)) {
+          relview.points = [];
+          relview.__manualPath = false;
+          goLink.points = [];
+          goLink.__manualPath = false;
+          if (relview.data) {
+            relview.data.points = [];
+            relview.data.__manualPath = false;
+          }
+          if (goLink.data && goLink.data !== data) {
+            goLink.data.points = [];
+            goLink.data.__manualPath = false;
+          }
+          myDiagram.__reshapedLinkRoutes?.delete(String(relview.id));
           myDiagram.model.commit((m: any) => {
-            try { m.set(data, 'points', []); } catch (_) {}
+            m.set(data, '__manualPath', false);
+            m.set(data, 'points', []);
           }, 'clear-link-points');
           try { data.points = []; } catch (_) {}
           try { gjsLink.points = new go.List<go.Point>(); } catch (_) {}

@@ -3,44 +3,145 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import vm from 'node:vm';
 import ts from 'typescript';
+import * as core from '@mimris/modelling-core';
+
 function setup() {
-  const imports = [], exports = [], module = { exports: {} };
-  const readers = Object.fromEntries(['ReadModelFromFile', 'ReadMetamodelFromFile'].map(name => [name, async (...args) => imports.push({ name, args })]));
-  const writers = Object.fromEntries(['SaveAllToFile', 'SaveAllToFileDate', 'SaveModelToFile', 'SaveModelviewToFile', 'SaveMetamodelToFile'].map(name => [name, (...args) => exports.push({ name, args })]));
-  vm.runInNewContext(ts.transpileModule(readFileSync(new URL('./fileCommands.ts', import.meta.url), 'utf8'), {
-    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
-  }).outputText, { module, exports: module.exports, require: name => name.endsWith('ReadModelFromFile') ? readers : writers });
-  return { create: module.exports.createStandaloneFileCommands, imports, exports };
-}
-test('file imports use current owning state, preserve dispatch receiver and hand asynchronous reads the host', async () => {
-  const fixture = setup(), actions = [];
-  let state = { phSource: 'A' };
-  const host = { getState: () => state, dispatch(action) { assert.equal(this, host); actions.push(action); } };
-  const other = { getState: () => ({ phSource: 'B' }), dispatch: () => { throw new Error('wrong host'); } };
-  const commands = fixture.create(host), second = fixture.create(other), file = { name: 'project.json' };
-  state = { phSource: 'A updated' };
-  await commands.importFile(file, 'model');
-  await second.importFile(file, 'metamodel');
-  assert.equal(fixture.imports[0].name, 'ReadModelFromFile');
-  assert.equal(fixture.imports[0].args[0].phSource, 'A updated');
-  assert.equal(fixture.imports[1].name, 'ReadMetamodelFromFile');
-  assert.equal(fixture.imports[1].args[0].phSource, 'B');
-  assert.equal(fixture.imports[0].args[2].target.files[0], file);
-  assert.equal(fixture.imports[0].args[3], host);
-  fixture.imports[0].args[1]({ type: 'IMPORTED' });
-  assert.equal(actions[0].type, 'IMPORTED');
-});
-test('file exports retain each existing format writer and filename arguments', () => {
-  const fixture = setup(), commands = fixture.create({ getState() {}, dispatch() {} });
-  const data = { preserve: true };
-  for (const request of [
-    { kind: 'project' }, { kind: 'project', dated: true }, { kind: 'model' }, { kind: 'modelview' }, { kind: 'metamodel' },
-  ]) commands.exportJson({ ...request, data, name: 'Fixture', type: '_PR', universe: 'Universe' });
-  assert.deepEqual(fixture.exports.map(call => call.name), ['SaveAllToFile', 'SaveAllToFileDate', 'SaveModelToFile', 'SaveModelviewToFile', 'SaveMetamodelToFile']);
-  for (const call of fixture.exports) {
-    assert.equal(call.args[0], data);
-    assert.equal(call.args[1], 'Fixture');
-    assert.equal(call.args[2], '_PR');
-    assert.equal(call.args[3], 'Universe');
+  const imports = [];
+  const downloads = [];
+  const dispatches = [];
+  const constructors = { TextDecoder, Blob, crypto, structuredClone, setTimeout() {} };
+  const editor = { model: { id: 'm', name: 'Source', metamodelRef: 'mm', modelviews: [{ id: 'mv', name: 'Plan', objectviews: [{ id: 'ov', name: 'Before', loc: '12 20', extension: 'keep' }] }] } };
+  const source = {
+    slug: 'fixture',
+    originWorld: { foundationModels: { typeDefinition: { metis: { models: [{ id: 'origin' }] } } } },
+    world: {
+      worldDefinition: { domain: { name: 'World' } },
+      worldModel: { metis: { name: 'Project', models: [editor.model], metamodels: [{ id: 'mm' }] }, foundationRefs: ['origin'] },
+      blueprint: {
+        browserDocuments: { version: 1, ownerSlug: 'fixture', referenceSlugs: ['fixture'], documents: { 'documents/start.md': 'x'.repeat(4096) } },
+        previewScenario: { universeSlug: 'fixture', scenarios: [{ id: 'saved' }] },
+      },
+      focus: { worldModel: { model: { id: 'm' }, modelview: { id: 'mv' } }, document: { doc: { id: 'doc' } } },
+    },
+    workspace: { activeMetisScope: 'origin-type-foundation', operationalModel: { tasks: { work: { id: 'work' } } } },
+    future: { anything: true },
+  };
+  let blob;
+  const modules = {
+    '../sharedUniverse': core,
+    '../../reducers/reducer.js': { InitialState: { phData: {}, phFocus: {}, phUser: {} } },
+    '../components/utils/ReadModelFromFile': {
+      async ReadModelFromFile(state, dispatch, event) { imports.push(['model', event.target.files[0]]); },
+      async ReadMetamodelFromFile(state, dispatch, event) { imports.push(['metamodel', event.target.files[0]]); },
+    },
+  };
+  function load(path) {
+    const module = { exports: {} };
+    const sourceText = readFileSync(new URL(path, import.meta.url), 'utf8');
+    vm.runInNewContext(ts.transpileModule(sourceText, {
+      compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 },
+    }).outputText, {
+      ...constructors, module, exports: module.exports,
+      require: name => {
+        assert.ok(Object.hasOwn(modules, name), `Unexpected import ${name}`);
+        return modules[name];
+      },
+      URL: { createObjectURL(value) { blob = value; return 'blob:world'; }, revokeObjectURL() {} },
+      document: {
+        body: { append() {} },
+        createElement: () => ({ click() { downloads.push({ filename: this.download, blob }); }, remove() {} }),
+      },
+    });
+    return module.exports;
   }
+  modules['./worldFileSession'] = load('./worldFileSession.ts');
+  modules['./worldFileFormat'] = load('./worldFileFormat.ts');
+  modules['../components/utils/workspaceUniverseAdapter'] = load('../components/utils/workspaceUniverseAdapter.ts');
+  const { createStandaloneFileCommands } = load('./fileCommands.ts');
+  let state = { universe: core.universeReducer(undefined, core.setUniverseUser({ focusUser: { name: 'Current user' } })) };
+  const host = {
+    getState: () => state,
+    dispatch(action) { dispatches.push(action); state = { universe: core.universeReducer(state.universe, action) }; },
+  };
+  const owner = {};
+  const commands = createStandaloneFileCommands(host, owner);
+  return { commands, owner, host, source, dispatches, downloads, imports, createStandaloneFileCommands, ...modules['./worldFileSession'] };
+}
+const asFile = (name, value) => new File([typeof value === 'string' ? value : JSON.stringify(value)], name, { type: 'application/json' });
+
+test('Open and Save As preserve portable content and flush edits into a separate copy', async () => {
+  const s = setup();
+  const file = asFile('fixture.json', s.source);
+  const bytesBefore = await file.text();
+  await s.commands.openWorld(file);
+  assert.equal(s.dispatches.length, 1);
+  const loaded = core.selectMimrisCompatibilityProps(s.host.getState());
+  assert.equal(loaded.phData.metis.models[0].id, 'm');
+  assert.equal(loaded.phFocus.focusModelview.id, 'mv');
+  assert.equal(loaded.phUser.focusUser.name, 'Current user');
+  assert.equal(loaded.phSource, 'fixture.json');
+
+  // Use a different menu instance with the same store owner.
+  s.bindWorldFileEditor(s.owner, () => {
+    s.host.dispatch({ type: 'UPDATE_OBJECTVIEW_PROPERTIES', data: { id: 'ov', loc: '90 100', name: 'Changed' } });
+  });
+  const commands = s.createStandaloneFileCommands(s.host, s.owner);
+  assert.equal(commands.saveWorldCopy(), 'fixture-copy.json');
+  const copy = JSON.parse(await s.downloads[0].blob.text());
+  const view = copy.world.worldModel.metis.models[0].modelviews[0].objectviews[0];
+  assert.equal(view.loc, '90 100');
+  assert.equal(view.name, 'Changed');
+  assert.equal(view.extension, 'keep');
+  assert.deepEqual(copy.world.blueprint, s.source.world.blueprint);
+  assert.deepEqual(copy.originWorld, s.source.originWorld);
+  assert.deepEqual(copy.workspace, s.source.workspace);
+  assert.deepEqual(copy.future, s.source.future);
+  assert.equal(copy.slug, s.source.slug);
+  assert.equal(await file.text(), bytesBefore);
+  assert.doesNotMatch(JSON.stringify(copy), /localWorldFileSession|Current user/);
+});
+
+test('compact World Library exports open and save as portable World JSON', async () => {
+  const s = setup();
+  const path = 'documents/start.md';
+  const content = s.source.world.blueprint.browserDocuments.documents[path];
+  s.source.world.blueprint.browserDocuments.documents[path] = { $mimrisStringRef: 0 };
+  s.source.future = { $mimrisEscapedObject: [['$mimrisStringRef', 'ordinary field']] };
+  await s.commands.openWorld(asFile('library.json', {
+    format: 'mimris-universe-interned-v1', strings: [content], payload: s.source,
+  }));
+  s.commands.saveWorldCopy();
+  const copy = JSON.parse(await s.downloads[0].blob.text());
+  assert.equal(copy.world.blueprint.browserDocuments.documents[path], content);
+  assert.deepEqual(copy.future, { $mimrisStringRef: 'ordinary field' });
+});
+
+test('invalid files and protected versioned files leave the active editor state intact', async () => {
+  const s = setup();
+  await s.commands.openWorld(asFile('fixture.json', s.source));
+  const active = s.host.getState();
+  await assert.rejects(s.commands.openWorld(asFile('broken.json', '{')), /valid JSON/);
+  const invalid = structuredClone(s.source);
+  invalid.world.worldModel.metis.models.push(invalid.world.worldModel.metis.models[0]);
+  await assert.rejects(s.commands.openWorld(asFile('duplicate.json', invalid)), /duplicate ID/);
+  await assert.rejects(s.commands.importFile(asFile('versioned.json', {
+    ...s.source, originWorld: { schemaVersion: 'akm-universe/1' },
+  }), 'model'), /preservation workflow/);
+  assert.equal(s.host.getState(), active);
+  assert.equal(s.imports.length, 0);
+});
+
+test('legacy imports retain both readers and save the current editor state as a World', async () => {
+  const s = setup();
+  for (const kind of ['model', 'metamodel']) {
+    await s.commands.importFile(asFile(`${kind}.json`, { phData: { metis: {} } }), kind);
+  }
+  assert.deepEqual(s.imports.map(([kind]) => kind), ['model', 'metamodel']);
+  const metis = s.source.world.worldModel.metis;
+  s.host.dispatch(core.openLegacyUniverseSnapshot({ phData: { metis, domain: { name: 'Imported' } } }));
+  assert.equal(s.commands.saveWorldCopy(), 'Project-copy.json');
+  const copy = JSON.parse(await s.downloads[0].blob.text());
+  assert.deepEqual(copy.world.worldModel.metis.models, metis.models);
+  assert.equal(copy.world.worldDefinition.domain.name, 'Imported');
+  assert.equal(copy.phData, undefined);
 });

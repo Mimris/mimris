@@ -2,20 +2,19 @@ import { useState, useEffect, useRef } from 'react';
 import { Modal, Button } from 'react-bootstrap';
 import Link from 'next/link';
 import { useRouter } from 'next/router'; // Add this import
-import { useSelector } from 'react-redux';
+import { useSelector, useStore } from 'react-redux';
 
 import { InitialState } from '../../reducers/reducer';
-import { ReadModelFromFile } from '../utils/ReadModelFromFile';
+import { createStandaloneFileCommands } from '../../standalone/fileCommands';
+import { worldFileSessionId } from '../../standalone/worldFileSession';
 import { buildRemoteUniversePath, getDefaultRemoteUniverseBaseUrl, normalizeRemoteUniverseBaseUrl } from '../utils/remoteUniverse';
 import { readJsonResponse, readJsonResponseError } from '../utils/httpResponse';
-import { SaveAllToFile } from '../utils/SaveModelToFile';
 import { buildMimrisStateFromWorkspaceSnapshot, getWorkspaceSnapshotMeta } from '../utils/workspaceUniverseAdapter';
 import { getMetisScopeLabel, getMetisScopeOptions, normalizeMetisScope, setActiveMetisScope } from '../utils/workspaceMetisResolver.js';
 import { saveRemoteUniverseProject } from '../utils/remoteUniverseProject';
-import { loadLegacyUniverseSnapshot, selectSharedUniverseState, setUniverseSource } from '../../sharedUniverse';
+import { loadLegacyUniverseSnapshot, selectMimrisCompatibilityProps, selectSharedUniverseState, type LegacyUniverseRoot } from '../../sharedUniverse';
 import LoadGitHub from './LoadGitHub';
 import LoadFile from './LoadFile';
-import LoadJsonFile from './LoadJsonFile'
 import LoadNewModelProjectFromGitHub from './LoadNewModelProjectFromGitHub';
 import ProjectDetailsForm from "../forms/ProjectDetailsForm";
 // import { is } from 'cheerio/lib/api/traversing';
@@ -38,7 +37,13 @@ export const ProjectMenuBar = (props: any) => {
     if (debug) console.log('18 ProjectMenuBar', props);
     const dispatch = props.dispatch;
     const router = useRouter(); // Initialize router
+    const store = useStore();
     const sharedUniverse = useSelector(selectSharedUniverseState);
+    const files = createStandaloneFileCommands({
+        getState: () => selectMimrisCompatibilityProps(store.getState() as LegacyUniverseRoot),
+        dispatch,
+    }, store);
+    const localWorldFile = worldFileSessionId({ universe: sharedUniverse });
     const phProps = {
         ...props,
         phData: {
@@ -67,7 +72,6 @@ export const ProjectMenuBar = (props: any) => {
     const [showProjectModal, setShowProjectModal] = useState(false);
     const [projectModalOpen, setProjectModalOpen] = useState(false);
     const [showRemoteUniverseModal, setShowRemoteUniverseModal] = useState(false);
-    const [projectname, setProjectname] = useState(phProps.phFocus?.focusProj?.name);
     const [remoteUniverseBaseUrlInput, setRemoteUniverseBaseUrlInput] = useState(remoteUniverseBaseUrl);
     const [remoteUniverseIdInput, setRemoteUniverseIdInput] = useState(phProps.phFocus?.focusProj?.universeId || '');
     const [remoteUniverseList, setRemoteUniverseList] = useState<Array<{ slug: string; name?: string; kind?: string }>>([]);
@@ -80,7 +84,6 @@ export const ProjectMenuBar = (props: any) => {
     const [activeRightItem, setActiveRightItem] = useState(null);
     const [isLeftHovered, setIsLeftHovered] = useState(false);
     const [isRightHovered, setIsRightHovered] = useState(false);
-    const [hover, setHover] = useState(false);
     // const [exportTab, setExportTab] = useState(false);
 
     const handleRightItemClick = (item: any) => {
@@ -118,22 +121,26 @@ export const ProjectMenuBar = (props: any) => {
         }
     }
 
-    const handleReadProjectFile = (e: any) => {
-        if (!debug) console.log('82 handleReadProjectFile', e);
-        ReadModelFromFile(phProps, dispatch, e);
-        if (router.pathname !== '/modelling') {
-            router.push('/modelling');
+    const handleReadProjectFile = async (e: React.ChangeEvent<HTMLInputElement>, kind: 'world' | 'legacy') => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = '';
+        if (!file) return;
+        try {
+            if (kind === 'world') await files.openWorld(file);
+            else await files.importFile(file, 'model');
+            if (router.pathname !== '/modelling') void router.push('/modelling');
+        } catch (problem) {
+            window.alert(problem instanceof Error ? problem.message : 'The selected file could not be opened.');
         }
-    }
+    };
 
-    const handleSaveAllToFile = () => {
-        setProjectname(phProps.phFocus.focusProj.name);
-        const data = `${projectname}_PR`
-        dispatch(setUniverseSource(data))
-
-        if (!debug) console.log('94 handleSaveAllToFile', phProps, projectname, phProps.phFocus)
-        SaveAllToFile({ phData: phProps.phData, phFocus: phProps.phFocus, phSource: phProps.phSource, phUser: phProps.phUser }, projectname, '_PR')
-    }
+    const handleSaveWorldCopy = () => {
+        try {
+            files.saveWorldCopy();
+        } catch (problem) {
+            window.alert(problem instanceof Error ? problem.message : 'The World copy could not be saved.');
+        }
+    };
 
     const handleSaveToServer = async () => {
         try {
@@ -257,14 +264,8 @@ export const ProjectMenuBar = (props: any) => {
         }
     }
 
-    const fileInputRef = useRef<HTMLInputElement>(null); // Declare fileInputRef variable
-
-    function handleOpenFile() {
-        if (fileInputRef.current) {
-            fileInputRef.current.value = '';
-            fileInputRef.current.click();
-        }
-    }
+    const worldFileInputRef = useRef<HTMLInputElement>(null);
+    const projectFileInputRef = useRef<HTMLInputElement>(null);
 
     const handleShowProjectModal = () => {
         if (minimized) {
@@ -439,7 +440,7 @@ export const ProjectMenuBar = (props: any) => {
     const handleClickOutside = (event: MouseEvent) => {
         const target = event.target as HTMLElement;
         if (
-            !target.closest('.bg-light') &&
+            !target.closest('.bg-light, .modal') &&
             !target.closest('.fa-bars') &&
             !target.closest('.fa-ellipsis-v')
         ) {
@@ -459,12 +460,14 @@ export const ProjectMenuBar = (props: any) => {
 
     const loadGitHub = <LoadGitHub buttonLabel=' Open Project File' className='ContextModal' ph={phProps} toggleRefresh={props.refresh} setRefresh={props.setRefresh} path='' />;
     const loadNewModelProject = <LoadNewModelProjectFromGitHub buttonLabel=' New Project' className='ContextModal' ph={phProps} refresh={props.toggleRefresh} setRefresh={props.setRefresh} />;
-    const loadjsonfile = <LoadJsonFile buttonLabel='OSDU Import' className='ContextModal' ph={phProps} refresh={props.refresh} setRefresh={props.setRefresh} />
     const loadGitHubMetamodel = <LoadGitHub buttonLabel='Update Metamodel' className='ContextModal' ph={phProps} refresh={props.refresh} setRefresh={props.setRefresh} path='akm-metamodels' />;
-    const loadfile = <LoadFile buttonLabel='Import/Export File' className='ContextModal' ph={phProps} refresh={props.refresh} setRefresh={props.setRefresh} />
+    const importOlderFiles = <LoadFile legacyOnly className='ContextModal' />;
     
-    const reload = <span className="btn ps-auto mt-0 pt-1 text-dark w-100" onClick={props.setRefresh} data-toggle="tooltip" data-placement="top" title="Reload the model" > {props.refresh ? 'Reload models' : 'Reload models'} </span>
-    const loadMimrisTemplates = <span className="btn ms-3 bg-light text-dark ps-auto mt-0 pt-1 " onClick={loadInitialProject} data-toggle="tooltip" data-placement="top" title="Load Mimris Modeller templates from Kavca/Equinor GitHub repo" > Mimris templates </span>;
+    const loadMimrisTemplates = (
+        <button type="button" className="btn btn-sm text-start w-100" onClick={loadInitialProject}>
+            <i className="fa fa-folder fa-lg me-2" aria-hidden="true" />Mimris Templates
+        </button>
+    );
 
     const loadFile = (
         <>
@@ -473,14 +476,14 @@ export const ProjectMenuBar = (props: any) => {
                 data-toggle="tooltip"
                 data-placement="top"
                 data-bs-html="true"
-                title="Click here to Open a Project file from local file system"
+                title="Open an AI Workspace World JSON file"
                 onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
-                    handleOpenFile();
+                    worldFileInputRef.current?.click();
                 }}
             >
-                <i className="fa fa-folder fa-lg pe-2 me-4"></i>Open local file
+                <i className="fa fa-folder fa-lg pe-2 me-2" aria-hidden="true"></i>Open World File…
             </button>
         </>
     )
@@ -492,84 +495,41 @@ export const ProjectMenuBar = (props: any) => {
                 data-toggle="tooltip"
                 data-placement="top"
                 data-bs-html="true"
-                title="Click here to Save the Project file to the local file system"
-                onClick={handleSaveAllToFile}
+                title="Download a separate World file"
+                onClick={handleSaveWorldCopy}
             >
-                <i className="fa fa-save fa-lg pe-2"></i> Save to local file
+                <i className="fa fa-save fa-lg pe-2"></i> Save World File…
             </button>
+        </>
+    );
+
+    const remoteWorldTools = (
+        <>
             <button
-                className="btn btn-sm rounded bg-success text-light w-100 px-2 mt-2 d-flex justify-content-start align-items-center"
+                className="btn btn-sm rounded bg-success text-light w-100 px-2 text-nowrap d-flex justify-content-start align-items-center"
                 data-toggle="tooltip"
                 data-placement="top"
                 data-bs-html="true"
                 title="Save the current project to the remote shared universe API"
+                aria-label="Save remote universe"
+                disabled={Boolean(localWorldFile)}
                 onClick={handleSaveToServer}
             >
-                <i className="fa fa-cloud-upload fa-lg pe-2"></i> Save remote universe
+                <i className="fa fa-cloud-upload me-2"></i> Save remote
             </button>
             <button
-                className="btn btn-sm rounded bg-light text-dark border w-100 px-2 mt-2 d-flex justify-content-start align-items-center"
+                className="btn btn-sm rounded bg-light text-dark border w-100 px-2 text-nowrap d-flex justify-content-start align-items-center"
                 data-toggle="tooltip"
                 data-placement="top"
                 data-bs-html="true"
                 title="Open a remote shared universe by universe id"
+                aria-label="Open remote universe"
                 onClick={handleOpenServerProject}
             >
-                <i className="fa fa-cloud fa-lg pe-2"></i> Open remote universe
+                <i className="fa fa-cloud me-2"></i> Open remote
             </button>
         </>
     )
-
-    function MenuItem({ item, activeItem, activeRightItem, handleItemClick }: { item: any, activeItem: any, activeRightItem: any, handleItemClick: (event: any) => void }) {
-        const getItemContent = (item: any) => {
-            switch (item) {
-                case 'New':
-                    return <div className="bg-secondary border rounded text-white ps-1"><i className="fa fa-folder fa-lg mx-1 mt-3"></i>{loadNewModelProject}</div>;
-                case 'Open':
-                    return <div className="bg-secondary border rounded text-white ps-1"><i className="fa fa-folder fa-lg mx-1 mt-3"></i>{loadGitHub}</div>;
-                case 'Mimristemplates':
-                    return <div className="bg-light border border-4 rounded "><i className="fa fa-folder fa-lg mx-1 mt-3"></i>{loadMimrisTemplates}</div>;
-                case 'File':
-                    return <div className="bg-light border border-4 rounded ">{loadFile}</div>;
-                case 'Save':
-                    return <div className="bg-light border border-4 rounded">{saveFile}</div>;
-                case 'Metamodel':
-                    return (
-                        <details className="bg-secondary border rounded text-dark px-1">
-                            <summary className="bg-light my-1 ps-1 text-dark ">File Import/Export</summary>
-                            <div className="bg-secondary border border-2 rounded text-light" data-bs-toggle="tooltip" data-bs-placement="top" title="Save and Load models (import/export) from/to files">{loadfile}</div>
-                            <div className="bg-secondary border border-2 rounded text-light"><i className="fa fa-folder fa-lg mx-1 ms-2 mt-3"></i>{loadGitHubMetamodel}</div>
-                        </details>
-                    );
-                case 'Import':
-                    return (
-                        <>
-                            <details className="bg-success border rounded text-white ps-1 pe-2">
-                                <summary className="bg-success my-1 me-1 ps-1">OSDU Import/Export</summary>
-                                <div className="bg-success border rounded border-warning ps-2 mb-1 me-"><i className="fa fa-house-tsunami me-2 ms-0"></i>{loadjsonfile}</div>
-                                <button className="bg-success text-light text-start border rounded border-warning my-1 py-1 ps-2 mb-1 w-100" onClick={() => { props.setVisibleFocusDetails(true); props.setExportTab(2) }} style={{ background: hover ? 'red' : 'blue' }}>
-                                    <i className="fa fa-house-tsunami me-2"></i>EXPORT CSV TO OSDU
-                                </button>
-                            </details>
-                        </>
-                    );
-                default:
-                    return null;
-            }
-        };
-
-        const style = {
-            backgroundColor: item === activeRightItem ? 'blue' : 'white',
-        };
-
-        return (
-            <li className={`context-item border p-1 rounded-2 ${item === activeItem ? "active" : ""}`} key={item}>
-                <div onClick={() => handleItemClick(item)} style={style}>
-                    {getItemContent(item)}
-                </div>
-            </li>
-        );
-    }
 
     const dropLeftMenuDiv = (isLeftDropdownOpen || isLeftHovered) && (
         <div
@@ -580,8 +540,9 @@ export const ProjectMenuBar = (props: any) => {
                 position: "absolute",
                 top: "36px",
                 left: "-2px",
-                width: "260px", //!isLeftDropdownOpen ? "5vw" : "16vw",
-                height: "30vh",
+                width: "260px",
+                maxHeight: "calc(100vh - 60px)",
+                overflowY: "auto",
                 backgroundColor: "#b0cfcf",
                 zIndex: "99",
             }}
@@ -607,35 +568,61 @@ export const ProjectMenuBar = (props: any) => {
                 </div>
                 {/* } */}
             </div>
-            <ul className="bg-light mx- rounded w-100">
-                {["Open", "New", "Mimristemplates","File", "Save", "Import", "Metamodel"].map((item) => (
-                    <MenuItem key={item} item={item} activeItem={activeItem} activeRightItem={activeRightItem} handleItemClick={handleItemClick} />
-                ))}
-            </ul>
-            <div className='bg-light'>
-                <hr className="bg-light py-1 my-0" />
-                <div className="bg-light d-flex flex-wrap border border-2 rounded mx-1 ps-2 ">
-                    GitHub Repo:
-                    {(phProps.phFocus.focusProj?.org !== '' && phProps.phFocus.focusProj?.repo !== '' && phProps.phFocus.focusProj?.branch !== '') &&
-                        <Link
-                            className="text-primary ms-1"
-                            href={buildGithubTreeHref(phProps.phFocus.focusProj)}
-                            target="_blank"
-                        >
-                            {phProps.phFocus.focusProj?.repo}
-                        </Link>
-                    }
-                </div>
-                <div className="bg-light d-flex justify-content-between  border border-2 rounded mx-1 ps-2">
-                    GitHub Project No. :
-                    <Link
-                        className="text-primary"
-                        href={phProps.phFocus.focusProj?.org ? `https://github.com/orgs/${phProps.phFocus.focusProj?.org}/projects/${phProps.phFocus.focusProj?.projectNumber}` : "#"}
-                        target="_blank"
-                    >
-                        <button className="text-primary border rounded bg-transparent px-5" >{phProps.phFocus.focusProj?.projectNumber} </button>
-                    </Link>
-                </div>
+            <div className="bg-light d-flex flex-column gap-2 px-2 pb-2">
+                <div className="border rounded">{loadFile}</div>
+                {saveFile}
+                <div className="border rounded">{loadMimrisTemplates}</div>
+                <details className="border rounded">
+                    <summary className="px-2 py-1 fw-semibold">Project Tools</summary>
+                    <div className="d-flex flex-column gap-2 p-2 pt-1">
+                        <div className="small text-muted">GitHub Projects</div>
+                        <div className={`bg-secondary rounded text-white ps-1 ${activeItem === 'Open' ? 'active' : ''}`}
+                            onClick={() => handleItemClick('Open')}>{loadGitHub}</div>
+                        <div className={`bg-secondary rounded text-white ps-1 ${activeItem === 'New' ? 'active' : ''}`}
+                            onClick={() => handleItemClick('New')}>{loadNewModelProject}</div>
+                        <div className="bg-secondary rounded text-white ps-1">{loadGitHubMetamodel}</div>
+                        <button type="button" className="btn btn-sm btn-light border text-start"
+                            title="Open a local Mimris Project JSON file"
+                            onClick={() => projectFileInputRef.current?.click()}>
+                            <i className="fa fa-folder me-2" aria-hidden="true" />Open Local File…
+                        </button>
+                        <div>{importOlderFiles}</div>
+                        <div className="small text-muted">Remote Universes</div>
+                        {remoteWorldTools}
+                        <button type="button" className="btn btn-sm btn-outline-secondary text-start"
+                            onClick={() => {
+                                props.setVisibleFocusDetails?.(true);
+                                props.setExportTab?.(2);
+                            }}>
+                            Export CSV to OSDU
+                        </button>
+                    </div>
+                    <div className="bg-light px-2 pb-2">
+                        <hr className="bg-light py-1 my-0" />
+                        <div className="bg-light d-flex flex-wrap border rounded px-2">
+                            GitHub Repo:
+                            {(phProps.phFocus.focusProj?.org !== '' && phProps.phFocus.focusProj?.repo !== '' && phProps.phFocus.focusProj?.branch !== '') &&
+                                <Link
+                                    className="text-primary ms-1"
+                                    href={buildGithubTreeHref(phProps.phFocus.focusProj)}
+                                    target="_blank"
+                                >
+                                    {phProps.phFocus.focusProj?.repo}
+                                </Link>
+                            }
+                        </div>
+                        <div className="bg-light d-flex justify-content-between border rounded px-2">
+                            GitHub Project No. :
+                            <Link
+                                className="text-primary"
+                                href={phProps.phFocus.focusProj?.org ? `https://github.com/orgs/${phProps.phFocus.focusProj?.org}/projects/${phProps.phFocus.focusProj?.projectNumber}` : "#"}
+                                target="_blank"
+                            >
+                                {phProps.phFocus.focusProj?.projectNumber}
+                            </Link>
+                        </div>
+                    </div>
+                </details>
             </div>
         </div>
     );
@@ -837,18 +824,10 @@ export const ProjectMenuBar = (props: any) => {
 
     return (
         <>
-            <input
-                type="file"
-                ref={fileInputRef}
-                accept=".json"
-                style={{ display: 'none' }}
-                onClick={(event) => {
-                    event.currentTarget.value = '';
-                }}
-                onChange={(e) => {
-                    handleReadProjectFile(e);
-                }}
-            />
+            <input type="file" hidden ref={worldFileInputRef} accept=".json,application/json"
+                aria-label="World file" onChange={e => void handleReadProjectFile(e, 'world')} />
+            <input type="file" hidden ref={projectFileInputRef} accept=".json,application/json"
+                aria-label="Local Project file" onChange={e => void handleReadProjectFile(e, 'legacy')} />
             <div
                 className={`project-menu-bar ${props.expanded ? 'expanded' : ''} context-item`}
                 style={{
@@ -927,7 +906,7 @@ export const ProjectMenuBar = (props: any) => {
                         </div>
                         <div className="modal-body">
                             <div className="input text-primary" style={{ maxHeight: "32px", backgroundColor: "transparent" }} data-bs-toggle="tooltip" data-bs-placement="top" title="Choose a local Project file to load">
-                                <input className="select-input" type="file" accept=".json" onChange={(e) => ReadModelFromFile(phProps, dispatch, e)} style={{ width: "580px" }} />
+                                <input className="select-input" type="file" accept=".json" onChange={(e) => void handleReadProjectFile(e, 'legacy')} style={{ width: "580px" }} />
                             </div>
                         </div>
                         <div className="modal-footer">

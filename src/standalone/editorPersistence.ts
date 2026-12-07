@@ -1,3 +1,4 @@
+import { worldFileSessionId } from './worldFileSession';
 import type { EditorDraftPersistence } from '../editorHost/access';
 import type { LegacyUniverseRoot } from '../sharedUniverse/universeSlice';
 import { MEMORY_STATE_STORAGE_KEY, persistMemoryState } from '../components/utils/memoryStateStorage';
@@ -6,7 +7,7 @@ import { MEMORY_STATE_STORAGE_KEY, persistMemoryState } from '../components/util
 export const createStandaloneEditorPersistence = (getState: () => LegacyUniverseRoot) => {
     const timers = new Set<ReturnType<typeof setTimeout>>();
     let disposed = false;
-    const enabled = () => !disposed && (typeof window === 'undefined'
+    const enabled = () => !disposed && !worldFileSessionId(getState()) && (typeof window === 'undefined'
         || new URLSearchParams(window.location?.search || '').get('workspaceAuthority') !== 'redux');
     const persistence: EditorDraftPersistence = {
         readDraft() {

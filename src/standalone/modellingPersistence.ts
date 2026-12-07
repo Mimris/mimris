@@ -1,3 +1,4 @@
+import { worldFileSessionId } from './worldFileSession';
 import { MEMORY_STATE_STORAGE_KEY, persistMemoryState } from '../components/utils/memoryStateStorage';
 const LAST_FOCUS_MODEL_STORAGE_KEY = 'mimris.modelling.focusModelId';
 const WORKSPACE_SNAPSHOT_META_KEY = '__workspaceUniverse';
@@ -56,7 +57,7 @@ export const shouldSkipSparseStartupPersist = (nextState: any) => {
 };
 
 export const persistStandaloneModellingState = (state: any): boolean => {
-  if (typeof window === 'undefined') return false;
+  if (typeof window === 'undefined' || worldFileSessionId(state)) return false;
   if (new URLSearchParams(window.location.search).get('workspaceAuthority') === 'redux') return false;
   const snapshot = trimPersistedStateForBrowserStorage(state);
   if (shouldSkipSparseStartupPersist(snapshot)) return false;

@@ -10,7 +10,9 @@ function setup(search = '') {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, { module, exports: module.exports, URLSearchParams,
     window: { location: { search }, sessionStorage: storage(session), localStorage: storage(local) },
-    require: () => ({ MEMORY_STATE_STORAGE_KEY: 'memorystate', persistMemoryState: value => { saved.push(value); return { sessionSaved: true, localSaved: true }; } }),
+    require: name => name === './worldFileSession'
+      ? { worldFileSessionId: state => state?.phData?.localWorldFileSession }
+      : ({ MEMORY_STATE_STORAGE_KEY: 'memorystate', persistMemoryState: value => { saved.push(value); return { sessionSaved: true, localSaved: true }; } }),
   });
   return { ...module.exports, session, local, saved };
 }
@@ -40,4 +42,18 @@ test('Workspace authority suppresses standalone draft persistence and remembered
   assert.equal(host.saved.length, 0);
   host.rememberStandaloneModel('model-id');
   assert.equal(host.local.get('mimris.modelling.focusModelId'), 'model-id');
+});
+
+test('opening a portable World leaves the prior browser recovery intact', () => {
+  const host = setup();
+  const prior = JSON.stringify(snapshot(2));
+  host.session.set('memorystate', prior);
+  host.local.set('memorystate', prior);
+  const localWorld = snapshot(1);
+  localWorld.phData.localWorldFileSession = 'file-session';
+  localWorld.phFocus.focusRefresh = { id: 'open-world' };
+  assert.equal(host.persistStandaloneModellingState(localWorld), false);
+  assert.equal(host.saved.length, 0);
+  assert.equal(host.session.get('memorystate'), prior);
+  assert.equal(host.local.get('memorystate'), prior);
 });

@@ -19,6 +19,7 @@ import { buildMimrisStateFromWorkspaceSnapshot, isWorkspaceUniverseSnapshot } fr
 import { saveRemoteUniverseProject } from '../components/utils/remoteUniverseProject';
 import { normalizeMetisScope, setActiveMetisScope } from '../components/utils/workspaceMetisResolver.js';
 import { buildUniverseStateFromLegacy, selectMimrisCompatibilityProps, setUniverseState, setUniverseUser } from '../sharedUniverse';
+import { worldFileSessionId } from '../standalone/worldFileSession';
 import { MEMORY_STATE_STORAGE_KEY, persistMemoryState } from '../components/utils/memoryStateStorage';
 import { hydrateRemoteMetisReferences } from '../components/utils/remoteMetisHydration.js';
 
@@ -933,7 +934,7 @@ const page = () => {
         if (!hasMounted || isLoading || loadError || !hasRenderableModels) return;
         if (typeof window === 'undefined') return;
 
-        if (currentRemoteFocusQuery.workspaceAuthority === 'redux') return;
+        if (currentRemoteFocusQuery.workspaceAuthority === 'redux' || worldFileSessionId({ phData })) return;
 
         const snapshot = {
             phData,

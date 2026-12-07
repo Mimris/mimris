@@ -22,6 +22,7 @@ import Issues from "../components/Issues";
 import { searchGithub } from '../components/githubServices/githubService'
 import { ProjectMenuBar } from "../components/loadModelData/ProjectMenuBar";
 import { createSnapshotShare } from "../components/utils/focusShare";
+import { worldFileSessionId } from '../standalone/worldFileSession';
 import { MEMORY_STATE_STORAGE_KEY } from "../components/utils/memoryStateStorage";
 import { shouldOpenFreshStartupProject } from "../components/utils/modellingStartup";
 import { InitialState } from "../reducers/reducer";
@@ -159,7 +160,7 @@ const Page1 = () => {
   }
 
   useEffect(() => {
-    if (!isReady) return;
+    if (!isReady || worldFileSessionId(getPersistedState())) return;
     if (debug) useEfflog('71 modelling useEffect 0 [] ');
     const navigationType = typeof window !== 'undefined'
       ? window.performance?.getEntriesByType?.('navigation')?.[0]?.type || 'navigate'
@@ -299,7 +300,7 @@ const Page1 = () => {
 
   useEffect(() => {
     const locProps = getPersistedState()
-    setMemorySessionState(locProps)
+    if (!worldFileSessionId(locProps)) setMemorySessionState(locProps)
   }, [props.phSource])
   
 

@@ -6,6 +6,7 @@ import { StandaloneFileControls, type StandaloneFileControlProps } from './Stand
 import { createStandaloneEditorPersistence } from './editorPersistence';
 import { scheduleStandaloneUserSettingsSave } from './userSettings';
 import { persistStandaloneModellingState, rememberStandaloneModel } from './modellingPersistence';
+import { worldFileSessionId } from './worldFileSession';
 
 const renderFileControls = (props: StandaloneFileControlProps) => <StandaloneFileControls {...props} />;
 const focusKey = 'mimris.modelling.focusModelId';
@@ -14,13 +15,14 @@ const StandaloneModellingClient = (props: any) => {
     const universe = useSelector(selectSharedUniverseState);
     const models = (universe.world.worldModel.metis as any)?.models;
     const focus = universe.world.focus as any;
+    const localWorldFile = worldFileSessionId({ universe });
     const restored = useRef(false);
     const [userSettings] = useState(() => {
         try { return JSON.parse(window.localStorage.getItem('akmmUser') || '""'); }
         catch (_) { return ''; }
     });
     useEffect(() => {
-        if (restored.current) return;
+        if (restored.current || localWorldFile) return;
         if (new URLSearchParams(window.location.search).get('currentModelRef')) {
             restored.current = true;
             return;
@@ -34,15 +36,15 @@ const StandaloneModellingClient = (props: any) => {
         const view = model.modelviews?.find((item: any) => item) || model.modelviews?.[0];
         dispatch(setUniverseFocusField({ field: 'focusModel', value: { id: model.id, name: model.name } }));
         if (view) dispatch(setUniverseFocusField({ field: 'focusModelview', value: { id: view.id, name: view.name } }));
-    }, [dispatch, models, focus?.focusModel?.id]);
+    }, [dispatch, models, focus?.focusModel?.id, localWorldFile]);
     useEffect(() => {
-        if (focus?.focusModel?.id) window.sessionStorage.setItem(focusKey, focus.focusModel.id);
-    }, [focus?.focusModel?.id]);
+        if (!localWorldFile && focus?.focusModel?.id) window.sessionStorage.setItem(focusKey, focus.focusModel.id);
+    }, [focus?.focusModel?.id, localWorldFile]);
     return <Modelling {...props} userSettings={userSettings}
         createDraftPersistence={createStandaloneEditorPersistence}
         persistState={persistStandaloneModellingState}
         scheduleUserSettingsSave={scheduleStandaloneUserSettingsSave}
-        rememberModelSelection={rememberStandaloneModel}
+        rememberModelSelection={localWorldFile ? undefined : rememberStandaloneModel}
         renderFileControls={renderFileControls} />;
 };
 /** Browser storage and remembered-focus policy belong to this standalone composition. */

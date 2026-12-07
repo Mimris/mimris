@@ -13,7 +13,9 @@ const setup = (search = '') => {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
   }).outputText, {
     module, exports: module.exports, URLSearchParams,
-    require: () => ({ MEMORY_STATE_STORAGE_KEY: 'memorystate', persistMemoryState: value => saved.push(value) }),
+    require: name => name === './worldFileSession'
+      ? { worldFileSessionId: state => state?.phData?.localWorldFileSession }
+      : ({ MEMORY_STATE_STORAGE_KEY: 'memorystate', persistMemoryState: value => saved.push(value) }),
     window: { location: { search }, sessionStorage: { getItem: () => raw }, localStorage: { getItem: () => null } },
     setTimeout: fn => { const id = ++counter; jobs.set(id, fn); return id; },
     clearTimeout: id => jobs.delete(id),
@@ -62,4 +64,18 @@ test('Workspace Redux authority prevents local draft reads, writes and scheduled
   host.persistence.saveCurrentDraftAfter(100);
   assert.equal(fixture.jobs.size, 0);
   assert.equal(fixture.saved.length, 0);
+});
+
+test('a pending draft timer cannot replace the recovery after opening a portable World', () => {
+  const fixture = setup();
+  fixture.stored({ phSource: 'previous project' });
+  let state = { phSource: 'previous project' };
+  const host = fixture.create(() => state);
+  host.persistence.saveCurrentDraftAfter(100);
+  state = { phSource: 'local World', phData: { localWorldFileSession: 'file-session' } };
+  fixture.flush();
+  assert.equal(host.persistence.readDraft(), undefined);
+  assert.equal(fixture.saved.length, 0);
+  state = { phSource: 'previous project' };
+  assert.equal(host.persistence.readDraft().phSource, 'previous project');
 });

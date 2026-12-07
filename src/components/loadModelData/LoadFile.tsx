@@ -7,12 +7,13 @@ import { selectMimrisCompatibilityProps, type LegacyUniverseRoot } from '../../s
 interface LoadFileProps {
     buttonLabel?: string;
     className?: string;
+    legacyOnly?: boolean;
     ph?: unknown;
     refresh?: boolean;
     setRefresh?: (value: boolean) => void;
 }
 
-export default function LoadFile({ buttonLabel, className }: LoadFileProps) {
+export default function LoadFile({ buttonLabel, className, legacyOnly = false }: LoadFileProps) {
     const [open, setOpen] = useState(false);
     const [reading, setReading] = useState(false);
     const [status, setStatus] = useState('');
@@ -63,39 +64,42 @@ export default function LoadFile({ buttonLabel, className }: LoadFileProps) {
     }
 
     const source = typeof phSource === 'string' ? phSource : '';
+    const importFields = <>
+        <label className="d-grid mt-2 gap-1">
+            Project, model, or modelview
+            <input type="file" accept=".json,application/json" disabled={reading}
+                onChange={event => void read(event, 'model')} />
+        </label>
+        <label className="d-grid mt-2 gap-1">
+            Metamodel
+            <input type="file" accept=".json,application/json" disabled={reading}
+                onChange={event => void read(event, 'metamodel')} />
+        </label>
+    </>;
     return <>
         <button type="button" className="btn bg-secondary text-white py-1 pe-1" onClick={toggle}>
-            {buttonLabel || 'File'} <i className="fa fa-file-import fa-lg me-1" aria-hidden="true" />
-            <i className="fa fa-file-export fa-lg ms-1" aria-hidden="true" />
+            {buttonLabel || (legacyOnly ? 'Import Older Files' : 'File')} <i className="fa fa-file-import fa-lg me-1" aria-hidden="true" />
+            {!legacyOnly && <i className="fa fa-file-export fa-lg ms-1" aria-hidden="true" />}
         </button>
         <Modal isOpen={open} toggle={toggle} className={className}>
-            <ModalHeader toggle={toggle}>File</ModalHeader>
+            <ModalHeader toggle={toggle}>{legacyOnly ? 'Import Older Files' : 'File'}</ModalHeader>
             <ModalBody>
                 {source && <p>Current source <strong>{source}</strong></p>}
-                <div className="d-flex flex-wrap gap-2">
+                {!legacyOnly && <div className="d-flex flex-wrap gap-2">
                     <Button color="primary" disabled={reading} onClick={() => worldInput.current?.click()}>
                         Open World…
                     </Button>
                     <input type="file" accept=".json,application/json" hidden ref={worldInput}
                         aria-label="World file" onChange={event => void read(event, 'world')} />
                     <Button outline color="primary" disabled={reading} onClick={save}>Save World As…</Button>
-                </div>
+                </div>}
                 {reading && <p className="mt-2 mb-0" role="status">Reading file…</p>}
                 {status && <p className="mt-2 mb-0" role="status">{status}</p>}
                 {error && <p className="mt-2 mb-0 text-danger" role="alert">{error}</p>}
-                <details className="mt-3">
+                {legacyOnly ? importFields : <details className="mt-3">
                     <summary>Import older files</summary>
-                    <label className="d-grid mt-2 gap-1">
-                        Project, model, or modelview
-                        <input type="file" accept=".json,application/json" disabled={reading}
-                            onChange={event => void read(event, 'model')} />
-                    </label>
-                    <label className="d-grid mt-2 gap-1">
-                        Metamodel
-                        <input type="file" accept=".json,application/json" disabled={reading}
-                            onChange={event => void read(event, 'metamodel')} />
-                    </label>
-                </details>
+                    {importFields}
+                </details>}
             </ModalBody>
             <ModalFooter><Button color="secondary" disabled={reading} onClick={toggle}>Done</Button></ModalFooter>
         </Modal>

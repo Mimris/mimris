@@ -87,7 +87,7 @@ export default function LoadFile({ buttonLabel, className, legacyOnly = false }:
                 {source && <p>Current source <strong>{source}</strong></p>}
                 {!legacyOnly && <div className="d-flex flex-wrap gap-2">
                     <Button color="primary" disabled={reading} onClick={() => worldInput.current?.click()}>
-                        Open World…
+                        Open World File…
                     </Button>
                     <input type="file" accept=".json,application/json" hidden ref={worldInput}
                         aria-label="World file" onChange={event => void read(event, 'world')} />

@@ -264,14 +264,8 @@ export const ProjectMenuBar = (props: any) => {
         }
     }
 
-    const fileInputRef = useRef<HTMLInputElement>(null); // Declare fileInputRef variable
-
-    function handleOpenFile() {
-        if (fileInputRef.current) {
-            fileInputRef.current.value = '';
-            fileInputRef.current.click();
-        }
-    }
+    const worldFileInputRef = useRef<HTMLInputElement>(null);
+    const projectFileInputRef = useRef<HTMLInputElement>(null);
 
     const handleShowProjectModal = () => {
         if (minimized) {
@@ -486,10 +480,10 @@ export const ProjectMenuBar = (props: any) => {
                 onClick={(event) => {
                     event.preventDefault();
                     event.stopPropagation();
-                    handleOpenFile();
+                    worldFileInputRef.current?.click();
                 }}
             >
-                <i className="fa fa-folder fa-lg pe-2 me-2" aria-hidden="true"></i>Open World…
+                <i className="fa fa-folder fa-lg pe-2 me-2" aria-hidden="true"></i>Open World File…
             </button>
         </>
     )
@@ -587,6 +581,11 @@ export const ProjectMenuBar = (props: any) => {
                         <div className={`bg-secondary rounded text-white ps-1 ${activeItem === 'New' ? 'active' : ''}`}
                             onClick={() => handleItemClick('New')}>{loadNewModelProject}</div>
                         <div className="bg-secondary rounded text-white ps-1">{loadGitHubMetamodel}</div>
+                        <button type="button" className="btn btn-sm btn-light border text-start"
+                            title="Open a local Mimris Project JSON file"
+                            onClick={() => projectFileInputRef.current?.click()}>
+                            <i className="fa fa-folder me-2" aria-hidden="true" />Open Local File…
+                        </button>
                         <div>{importOlderFiles}</div>
                         <div className="small text-muted">Remote Universes</div>
                         {remoteWorldTools}
@@ -825,18 +824,10 @@ export const ProjectMenuBar = (props: any) => {
 
     return (
         <>
-            <input
-                type="file"
-                ref={fileInputRef}
-                accept=".json"
-                style={{ display: 'none' }}
-                onClick={(event) => {
-                    event.currentTarget.value = '';
-                }}
-                onChange={(e) => {
-                    void handleReadProjectFile(e, 'world');
-                }}
-            />
+            <input type="file" hidden ref={worldFileInputRef} accept=".json,application/json"
+                aria-label="World file" onChange={e => void handleReadProjectFile(e, 'world')} />
+            <input type="file" hidden ref={projectFileInputRef} accept=".json,application/json"
+                aria-label="Local Project file" onChange={e => void handleReadProjectFile(e, 'legacy')} />
             <div
                 className={`project-menu-bar ${props.expanded ? 'expanded' : ''} context-item`}
                 style={{

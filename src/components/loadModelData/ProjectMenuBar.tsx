@@ -498,7 +498,7 @@ export const ProjectMenuBar = (props: any) => {
                 title="Download a separate World file"
                 onClick={handleSaveWorldCopy}
             >
-                <i className="fa fa-save fa-lg pe-2"></i> Save World As…
+                <i className="fa fa-save fa-lg pe-2"></i> Save World as File…
             </button>
         </>
     );

@@ -1134,6 +1134,10 @@ class GoJSApp extends React.Component<{}, AppState> {
     const dispatch = this.state.dispatch;
     const name = e.name;
     const myDiagram = e.diagram;
+    if (name === 'FlushPendingViewEdits') {
+      flushQueuedDiagramDispatches(this, dispatch || myDiagram?.dispatch);
+      return;
+    }
     // Capture this GoJSApp's own diagram reference (used for auto-layout)
     if (!this._ownDiagram && myDiagram) this._ownDiagram = myDiagram;
     // Auto-layout metamodel on first diagram load when no positions are saved

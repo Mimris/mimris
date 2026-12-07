@@ -5,7 +5,7 @@ import { reorderUniverseModels } from '../sharedUniverse/universeSlice';
 const debug = false;
 
 // import React from "react";
-import { useState, useEffect, useLayoutEffect, useRef, useMemo } from "react";
+import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from "react";
 import { useSelector, useDispatch, useStore } from 'react-redux';
 import { Modal, Button } from 'react-bootstrap';
 import { TabContent, TabPane, Nav, NavItem, NavLink, Row, Col, Tooltip } from 'reactstrap';
@@ -142,6 +142,7 @@ const Modelling = (props: any) => {
     myMetisRef.current = new akm.cxMetis();
   }
   const myMetis = myMetisRef.current;
+  const flushPendingEdits = useCallback(() => myMetis.myDiagram?.flushPendingViewEdits?.(), [myMetis]);
   useLayoutEffect(() => {
     const getState = () => selectMimrisCompatibilityProps(store.getState());
     const draft = props.createDraftPersistence?.(getState);
@@ -702,7 +703,7 @@ const Modelling = (props: any) => {
             {/* <button className="btn bg-secondary py-1 pe-2 ps-1" data-bs-toggle="tooltip" data-bs-placement="top" title="Use the 'New' button in the Project-bar at top-left" 
               onClick={handleGetNewProject}
               ><i className="fab fa-github fa-lg me-2 ms-0 "></i> New Modelproject </button> */}
-            {props.renderFileControls?.({ ph: compatibilityProps, refresh, setRefresh })}
+            {props.renderFileControls?.({ ph: compatibilityProps, refresh, setRefresh, flushPendingEdits })}
           </div>
           <span className="btn ps-auto mt-0 pt-1 text-light" onClick={doRefresh} data-toggle="tooltip" data-placement="top" title="Reload the model" > {refresh ? 'reload' : 'reload'} </span>
           {/* <span className="btn me-1 d-flex justify-content-center align-items-center bg-secondary" onClick={exportToClipboard}>

@@ -539,6 +539,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
       if (diagram.model?.modelData) {
         (diagram.model.modelData as any)._viewportScale = diagram.scale || 1;
       }
+      diagram.flushPendingViewEdits = () => this.props.onDiagramEvent({ name: 'FlushPendingViewEdits', diagram });
       diagram.addDiagramListener('TextEdited', this.props.onDiagramEvent);
       this.disposeHistory = installGeometryHistory(diagram,
         () => this.props.onDiagramEvent({ name: 'BeforeGeometryHistory', diagram }),
@@ -765,6 +766,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
       if (diagramDoc?.defaultView && blurHandler) {
         try { diagramDoc.defaultView.removeEventListener('blur', blurHandler); } catch (_) { }
       }
+      delete diagram.flushPendingViewEdits;
       diagram.removeDiagramListener('TextEdited', this.props.onDiagramEvent);
       diagram.removeDiagramListener('SelectionMoved', this.props.onDiagramEvent);
       diagram.removeDiagramListener('SelectionCopied', this.props.onDiagramEvent);

@@ -2,17 +2,17 @@ import { useState, useEffect, useRef } from 'react';
 import { Modal, Button } from 'react-bootstrap';
 import Link from 'next/link';
 import { useRouter } from 'next/router'; // Add this import
-import { useSelector } from 'react-redux';
+import { useSelector, useStore } from 'react-redux';
 
 import { InitialState } from '../../reducers/reducer';
-import { ReadModelFromFile } from '../utils/ReadModelFromFile';
+import { createStandaloneFileCommands } from '../../standalone/fileCommands';
+import { worldFileSessionId } from '../../standalone/worldFileSession';
 import { buildRemoteUniversePath, getDefaultRemoteUniverseBaseUrl, normalizeRemoteUniverseBaseUrl } from '../utils/remoteUniverse';
 import { readJsonResponse, readJsonResponseError } from '../utils/httpResponse';
-import { SaveAllToFile } from '../utils/SaveModelToFile';
 import { buildMimrisStateFromWorkspaceSnapshot, getWorkspaceSnapshotMeta } from '../utils/workspaceUniverseAdapter';
 import { getMetisScopeLabel, getMetisScopeOptions, normalizeMetisScope, setActiveMetisScope } from '../utils/workspaceMetisResolver.js';
 import { saveRemoteUniverseProject } from '../utils/remoteUniverseProject';
-import { loadLegacyUniverseSnapshot, selectSharedUniverseState, setUniverseSource } from '../../sharedUniverse';
+import { loadLegacyUniverseSnapshot, selectMimrisCompatibilityProps, selectSharedUniverseState, type LegacyUniverseRoot } from '../../sharedUniverse';
 import LoadGitHub from './LoadGitHub';
 import LoadFile from './LoadFile';
 import LoadJsonFile from './LoadJsonFile'
@@ -38,7 +38,13 @@ export const ProjectMenuBar = (props: any) => {
     if (debug) console.log('18 ProjectMenuBar', props);
     const dispatch = props.dispatch;
     const router = useRouter(); // Initialize router
+    const store = useStore();
     const sharedUniverse = useSelector(selectSharedUniverseState);
+    const files = createStandaloneFileCommands({
+        getState: () => selectMimrisCompatibilityProps(store.getState() as LegacyUniverseRoot),
+        dispatch,
+    }, store);
+    const localWorldFile = worldFileSessionId({ universe: sharedUniverse });
     const phProps = {
         ...props,
         phData: {
@@ -67,7 +73,6 @@ export const ProjectMenuBar = (props: any) => {
     const [showProjectModal, setShowProjectModal] = useState(false);
     const [projectModalOpen, setProjectModalOpen] = useState(false);
     const [showRemoteUniverseModal, setShowRemoteUniverseModal] = useState(false);
-    const [projectname, setProjectname] = useState(phProps.phFocus?.focusProj?.name);
     const [remoteUniverseBaseUrlInput, setRemoteUniverseBaseUrlInput] = useState(remoteUniverseBaseUrl);
     const [remoteUniverseIdInput, setRemoteUniverseIdInput] = useState(phProps.phFocus?.focusProj?.universeId || '');
     const [remoteUniverseList, setRemoteUniverseList] = useState<Array<{ slug: string; name?: string; kind?: string }>>([]);
@@ -118,22 +123,25 @@ export const ProjectMenuBar = (props: any) => {
         }
     }
 
-    const handleReadProjectFile = (e: any) => {
-        if (!debug) console.log('82 handleReadProjectFile', e);
-        ReadModelFromFile(phProps, dispatch, e);
-        if (router.pathname !== '/modelling') {
-            router.push('/modelling');
+    const handleReadProjectFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.currentTarget.files?.[0];
+        e.currentTarget.value = '';
+        if (!file) return;
+        try {
+            await files.importFile(file, 'model');
+            if (router.pathname !== '/modelling') void router.push('/modelling');
+        } catch (problem) {
+            window.alert(problem instanceof Error ? problem.message : 'The selected file could not be opened.');
         }
-    }
+    };
 
-    const handleSaveAllToFile = () => {
-        setProjectname(phProps.phFocus.focusProj.name);
-        const data = `${projectname}_PR`
-        dispatch(setUniverseSource(data))
-
-        if (!debug) console.log('94 handleSaveAllToFile', phProps, projectname, phProps.phFocus)
-        SaveAllToFile({ phData: phProps.phData, phFocus: phProps.phFocus, phSource: phProps.phSource, phUser: phProps.phUser }, projectname, '_PR')
-    }
+    const handleSaveWorldCopy = () => {
+        try {
+            files.saveWorldCopy();
+        } catch (problem) {
+            window.alert(problem instanceof Error ? problem.message : 'The World copy could not be saved.');
+        }
+    };
 
     const handleSaveToServer = async () => {
         try {
@@ -492,10 +500,10 @@ export const ProjectMenuBar = (props: any) => {
                 data-toggle="tooltip"
                 data-placement="top"
                 data-bs-html="true"
-                title="Click here to Save the Project file to the local file system"
-                onClick={handleSaveAllToFile}
+                title="Download a separate World file"
+                onClick={handleSaveWorldCopy}
             >
-                <i className="fa fa-save fa-lg pe-2"></i> Save to local file
+                <i className="fa fa-save fa-lg pe-2"></i> Save World As…
             </button>
             <button
                 className="btn btn-sm rounded bg-success text-light w-100 px-2 mt-2 d-flex justify-content-start align-items-center"
@@ -503,6 +511,7 @@ export const ProjectMenuBar = (props: any) => {
                 data-placement="top"
                 data-bs-html="true"
                 title="Save the current project to the remote shared universe API"
+                disabled={Boolean(localWorldFile)}
                 onClick={handleSaveToServer}
             >
                 <i className="fa fa-cloud-upload fa-lg pe-2"></i> Save remote universe
@@ -846,7 +855,7 @@ export const ProjectMenuBar = (props: any) => {
                     event.currentTarget.value = '';
                 }}
                 onChange={(e) => {
-                    handleReadProjectFile(e);
+                    void handleReadProjectFile(e);
                 }}
             />
             <div
@@ -927,7 +936,7 @@ export const ProjectMenuBar = (props: any) => {
                         </div>
                         <div className="modal-body">
                             <div className="input text-primary" style={{ maxHeight: "32px", backgroundColor: "transparent" }} data-bs-toggle="tooltip" data-bs-placement="top" title="Choose a local Project file to load">
-                                <input className="select-input" type="file" accept=".json" onChange={(e) => ReadModelFromFile(phProps, dispatch, e)} style={{ width: "580px" }} />
+                                <input className="select-input" type="file" accept=".json" onChange={(e) => void handleReadProjectFile(e)} style={{ width: "580px" }} />
                             </div>
                         </div>
                         <div className="modal-footer">

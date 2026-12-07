@@ -119,13 +119,14 @@ export function mergeIncomingNodeDataWithLocalState(
       };
     };
 
-    // If we have an explicit locked position, use it!
-    if (lockedPosition) {
+    // A replay lock bridges a temporarily missing Part. Use the actual
+    // location when the live node has already moved again.
+    if (lockedPosition && !(liveNode instanceof go.Node)) {
       console.log(`[MERGE-USE-LOCK] key=${incoming.key} using locked position: ${lockedPosition} (from ${lockMatchedKey}), incoming was: ${incoming.loc}`);
 
-      const liveGroup = liveNode instanceof go.Node ? liveNode.data?.group : local?.group;
-      const liveScale = liveNode instanceof go.Node ? liveNode.data?.scale : local?.scale;
-      const liveScale1 = liveNode instanceof go.Node ? liveNode.data?.scale1 : local?.scale1;
+      const liveGroup = local?.group;
+      const liveScale = local?.scale;
+      const liveScale1 = local?.scale1;
 
       return preserveLiveDefaultName({
         ...incoming,

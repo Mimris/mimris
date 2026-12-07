@@ -53,50 +53,46 @@ export function reanchorManualLinkPoints(
   const points = normalizeLinkPoints(rawPoints);
   if (!Array.isArray(points) || points.length < 4) return null;
   const nextPoints = [...points];
-  const fromNode = link.fromNode;
-  const toNode = link.toNode;
-  const fromPort = (link.fromPort as any) || fromNode?.port || fromNode;
-  const toPort = (link.toPort as any) || toNode?.port || toNode;
+  const anchor = (isFrom: boolean) => {
+    const node = isFrom ? link.fromNode : link.toNode;
+    const port = (isFrom ? link.fromPort : link.toPort) || node?.port;
+    if (!node || !port) return;
 
-  if (options.anchorFrom !== false && fromNode && fromPort && nextPoints.length >= 4) {
-    const currentFrom = new go.Point(nextPoints[0], nextPoints[1]);
-    const nextAfterFrom = new go.Point(nextPoints[2], nextPoints[3]);
-    const anchoredFrom = new go.Point(currentFrom.x, currentFrom.y);
-    try {
-      link.getLinkPointFromPoint(fromNode, fromPort, currentFrom, nextAfterFrom, true, anchoredFrom);
-      nextPoints[0] = anchoredFrom.x;
-      nextPoints[1] = anchoredFrom.y;
-      // Preserve the direction of the first user-authored segment. Moving the
-      // adjacent bend in both axes turns an orthogonal segment into a diagonal.
-      if (Math.abs(nextAfterFrom.y - currentFrom.y) <= Math.abs(nextAfterFrom.x - currentFrom.x)) {
-        nextPoints[3] = anchoredFrom.y;
-      } else {
-        nextPoints[2] = anchoredFrom.x;
-      }
-    } catch (_) {
+    const step = isFrom ? 2 : -2;
+    const endpoint = isFrom ? 0 : points.length - 2;
+    const adjacent = endpoint + step;
+    const current = new go.Point(points[endpoint], points[endpoint + 1]);
+    const toward = new go.Point(points[adjacent], points[adjacent + 1]);
+    const anchored = current.copy();
+    const orthogonal = link.isOrthogonal && points.length > 4;
+    const dx = toward.x - current.x;
+    const dy = toward.y - current.y;
+    const horizontal = Math.abs(dx) >= Math.abs(dy);
+    const center = port.getDocumentPoint(go.Spot.Center);
+    if (orthogonal) {
+      // Project from the moved port along the original segment's axis and side.
+      const distance = (Math.sign(horizontal ? dx : dy) || (isFrom ? 1 : -1)) * 100000;
+      toward.setTo(center.x + (horizontal ? distance : 0), center.y + (horizontal ? 0 : distance));
     }
-  }
-
-  if (options.anchorTo !== false && toNode && toPort && nextPoints.length >= 4) {
-    const last = nextPoints.length - 2;
-    const prev = nextPoints.length - 4;
-    const beforeTo = new go.Point(nextPoints[prev], nextPoints[prev + 1]);
-    const currentTo = new go.Point(nextPoints[last], nextPoints[last + 1]);
-    const anchoredTo = new go.Point(currentTo.x, currentTo.y);
     try {
-      link.getLinkPointFromPoint(toNode, toPort, currentTo, beforeTo, false, anchoredTo);
-      nextPoints[last] = anchoredTo.x;
-      nextPoints[last + 1] = anchoredTo.y;
-      // Preserve the direction of the final user-authored segment too.
-      if (Math.abs(beforeTo.y - currentTo.y) <= Math.abs(beforeTo.x - currentTo.x)) {
-        nextPoints[prev + 1] = anchoredTo.y;
-      } else {
-        nextPoints[prev] = anchoredTo.x;
-      }
+      link.getLinkPointFromPoint(node, port, center, toward, isFrom, anchored);
     } catch (_) {
+      return;
     }
-  }
+    nextPoints[endpoint] = anchored.x;
+    nextPoints[endpoint + 1] = anchored.y;
+    if (!orthogonal) return;
 
+    // Move every collinear stub up to the first bend.
+    const axis = horizontal ? 1 : 0;
+    for (let i = adjacent; i > 0 && i < points.length - 2; i += step) {
+      if (Math.abs(points[i + axis] - points[endpoint + axis]) >= 0.01) break;
+      nextPoints[i + axis] = horizontal ? anchored.y : anchored.x;
+    }
+  };
+
+  if (options.anchorFrom !== false) anchor(true);
+  if (options.anchorTo !== false) anchor(false);
   return nextPoints;
 }
 

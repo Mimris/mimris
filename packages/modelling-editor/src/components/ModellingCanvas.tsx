@@ -43,6 +43,47 @@ import { getEditorHost } from '../host/access.js';
 import type { CanvasHostServices } from '../host/canvasServices.js';
 import type { CanvasHostComponents } from '../host/canvasComponents.js';
 
+function getMovedLinkRouting(link: go.Link, relview: any, modelview: any): string {
+  return getPreservedRouting(
+    link.data?.routing, link.routing, relview?.routing,
+    relview?.typeview?.routing, modelview?.routing
+  );
+}
+
+function detachObjectOutsideContainer(diagram: go.Diagram, part: go.Node, goNode: any, objectview?: any) {
+  if (!(part instanceof go.Node) || part instanceof go.Group) return;
+  const parent = part.containingGroup;
+  if (!(parent instanceof go.Group)) return;
+  const category = String(parent.data?.category || parent.data?.template || parent.category || "");
+  // Swimlane membership follows its existing constrained/Shift-drag rules.
+  if (category === "Pool" || category.startsWith("Lane")) return;
+  if (isPartVisuallyInsideGroup(part, parent)) return;
+
+  detachPartToTopLevel(diagram, part, part.data);
+  if (part.data?.objectview) part.data.objectview.group = "";
+  if (goNode) {
+    goNode.group = "";
+    if (goNode.objectview) goNode.objectview.group = "";
+  }
+  if (objectview) objectview.group = "";
+}
+
+function applyMovedGroupMemberScales(diagram: go.Diagram, group: go.Group, myModelview: any, myGoModel: any, persist: (patch: any) => void, visited = new Set<go.Node>()) {
+  group.memberParts.each((member: go.Part) => {
+    if (!(member instanceof go.Node) || visited.has(member)) return;
+    visited.add(member);
+    const data = member.data || {};
+    const objectview = myModelview?.findObjectView?.(data.objviewRef || data.key) || data.objectview;
+    const goNode = myGoModel?.findNode?.(data.key);
+    const scale = applyDerivedScaleToPart(diagram, member, member.containingGroup, objectview, goNode);
+    if (data.objectview) data.objectview.scale = scale;
+    if (objectview?.id) persist({ id: objectview.id, scale });
+    if (member instanceof go.Group) {
+      applyMovedGroupMemberScales(diagram, member, myModelview, myGoModel, persist, visited);
+    }
+  });
+}
+
 export interface ModellingCanvasOptions {
   services: CanvasHostServices;
   components: CanvasHostComponents;
@@ -379,6 +420,13 @@ class GoJSApp extends React.Component<{}, AppState> {
         } catch (err) {
           console.error('Error applying visual updates:', err);
         }
+        // The child renders from state, so retain the new view references and
+        // appearance values there too. Otherwise its next render restores the
+        // previous edit even though Redux and the live diagram were updated.
+        nextState.nodeDataArray = normalizeNodeCategoryData(mergeIncomingNodeDataWithLocalState(
+          this.props.nodeDataArray, this.state.nodeDataArray, diagram
+        ));
+        shouldSyncFromProps = true;
       } else {
       if (debug) console.log('[COMPONENT-UPDATE] Structural change OR no diagram - running MERGE');
       const mergedNodes = mergeIncomingNodeDataWithLocalState(
@@ -1092,13 +1140,13 @@ class GoJSApp extends React.Component<{}, AppState> {
     if (name === 'InitialLayoutCompleted') {
       this._applyMetamodelAutoLayoutIfNeeded(myDiagram);
     }
-    const myMetis = this.state.myMetis;
+    const myMetis = (myDiagram as any)?.getCurrentMetis?.() || this.state.myMetis;
     myMetis.relinked = false;
     const myModel = myMetis?.findModel(this.state.phFocus?.focusModel?.id);
     let myModelview = myMetis?.findModelView(this.state.phFocus?.focusModelview?.id);
     if (!myModelview) myModelview = myMetis?.currentModelview;
     const myMetamodel = myModel?.getMetamodel();
-    let myGoModel: gjs.goModel = this.state.myMetis.gojsModel;
+    let myGoModel: gjs.goModel = myMetis.gojsModel;
     if (!myGoModel && myModelview) {
       myGoModel = new gjs.goModel(myModelview.id, "myModel", myModelview);
       myMetis.setGojsModel(myGoModel);
@@ -2550,6 +2598,10 @@ class GoJSApp extends React.Component<{}, AppState> {
           console.log(`[BUILD-TONODE] key=${n.data.key}, n.location=${loc}, containingGroup=${n.containingGroup ? n.containingGroup.key : 'none'}, data.loc=${n.data.loc}`);
           const goNode = myGoModel.findNode(n.data.key);
           if (!goNode) continue;
+          // Resolve a drag-out now, before stale containingGroup can override
+          // the visual drop target. Waiting until the next drag leaves the object
+          // in memberParts, so collapsing its former parent hides it.
+          detachObjectOutsideContainer(myDiagram, n, goNode, myModelview.findObjectView(n.data.key));
           goNode.loc = loc;
           const size = n.actualBounds.width + " " + n.actualBounds.height;
           const currentGroupKey = String(goNode.objectview?.group || goNode.group || n.data.group || "");
@@ -3298,13 +3350,13 @@ class GoJSApp extends React.Component<{}, AppState> {
             }
           } else {
             if (!shiftPressed) {
-              if (previousGroup && previousGroup !== data?.key) {
-                persistedGroup = previousGroup;
-              } else if (data?.group && data.group !== data?.key) {
-                persistedGroup = data.group;
-              } else {
-                persistedGroup = "";
-              }
+              // A normal drag can leave the parent's frame without GoJS clearing
+              // containingGroup. Prefer live membership after a drop into another
+              // container, then detach if the child is outside that parent's body.
+              const parentKey = data?.group || previousGroup;
+              const parentPart = parentKey ? myDiagram.findNodeForKey(parentKey) : null;
+              persistedGroup = parentKey && parentKey !== data?.key &&
+                isPartVisuallyInsideGroup(sel, parentPart) ? parentKey : "";
             } else {
               const currentSize = data?.size || objview.size || `${sel.actualBounds.width} ${sel.actualBounds.height}`;
               const centerPoint = sel.actualBounds?.center || null;
@@ -3341,9 +3393,7 @@ class GoJSApp extends React.Component<{}, AppState> {
             }
           }
           if (!isLaneGroup) {
-            if (!shiftPressed) {
-              // Normal group drags should only reposition the group, not change membership.
-            } else if (persistedGroup) {
+            if (persistedGroup) {
               const targetGroup = myDiagram.findNodeForKey(persistedGroup) as go.Group | null;
               if (targetGroup instanceof go.Group && !wouldCreateGroupCycle(sel, targetGroup) && sel.containingGroup !== targetGroup) {
                 const added = attachPartToGroup(myDiagram, sel, targetGroup, data);
@@ -3847,6 +3897,14 @@ class GoJSApp extends React.Component<{}, AppState> {
             });
           }
         });
+        // Selected containers carry their children without selecting them. Refresh
+        // those children's derived scales after membership and parent scales settle.
+        const scaledMembers = new Set<go.Node>();
+        for (let it = e.subject?.iterator; it?.next();) {
+          if (!(it.value instanceof go.Group)) continue;
+          applyMovedGroupMemberScales(myDiagram, it.value, myModelview, myGoModel,
+            patch => uic.addItemToList(modifiedObjectViews, patch), scaledMembers);
+        }
         // Ensure ordinary object drags are persisted even when GoJS no longer exposes
         // the moved parts through draggingTool.draggedParts at SelectionMoved time.
         for (let it = e.subject?.iterator; it?.next();) {
@@ -3874,6 +3932,7 @@ class GoJSApp extends React.Component<{}, AppState> {
         }
         { // links
           const movedNodeDeltas = new Map<string, { dx: number; dy: number }>();
+          const translatedSelfLoopRoutes = new Map<string, number[]>();
           try {
             for (let it = myParts.iterator; it?.next();) {
               const part = it.key;
@@ -3891,6 +3950,7 @@ class GoJSApp extends React.Component<{}, AppState> {
           const movedLinksToClear: go.Link[] = [];
           const movedLinkKeysToRefresh = new Set<string>();
           const movedManualLinkKeys = new Set<string>();
+          const movedManualLinkPoints = new Map<string, number[]>();
           const movedSelfLoopKeysWithPersistedPath = new Set<string>();
           const movedSelection = e.subject;
           const movePreviewPointsByLinkKey: Map<string, number[]> =
@@ -3942,19 +4002,13 @@ class GoJSApp extends React.Component<{}, AppState> {
               !!linkTouchesMovedNode &&
               !!rview?.fromObjview?.group &&
               String(rview?.fromObjview?.group || "") === String(rview?.toObjview?.group || "");
-            const isSelfLoop =
-              (link.fromNode && link.toNode && link.fromNode === link.toNode) ||
-              (rview?.fromObjview?.id && rview?.toObjview?.id && rview.fromObjview.id === rview.toObjview.id) ||
-              (rview?.fromObjview?.object?.id && rview?.toObjview?.object?.id && rview.fromObjview.object.id === rview.toObjview.object.id);
+            const isSelfLoop = link.fromNode && link.toNode
+              ? link.fromNode === link.toNode
+              : rview.fromObjview?.id && rview.fromObjview.id === rview.toObjview?.id;
             let normalizedFromPort = typeof rview.fromPortid === "string" ? rview.fromPortid : "";
             let normalizedToPort = typeof rview.toPortid === "string" ? rview.toPortid : "";
             const liveRouting = ldata?.routing || rview?.routing || myModelview?.routing || "";
-            const preservedRouting = getPreservedRouting(
-              ldata?.routing,
-              rview?.routing,
-              rview?.typeview?.routing,
-              myModelview?.routing
-            );
+            const preservedRouting = getMovedLinkRouting(link, rview, myModelview);
             const isRoutedLink = isTransientRoutedLink(liveRouting);
             const previewPoints =
               ldata?.key ? normalizeLinkPoints(movePreviewPointsByLinkKey.get(String(ldata.key))) : null;
@@ -3975,7 +4029,8 @@ class GoJSApp extends React.Component<{}, AppState> {
             const hadPersistedManualPath =
               Array.isArray(persistedPointsBeforeMove) && persistedPointsBeforeMove.length >= 4;
             const hasManualPathMarker = Boolean(ldata?.__manualPath || rview?.__manualPath);
-            const preserveSelfLoopPathOnMove = isSelfLoop && hadPersistedManualPath;
+            const preserveSelfLoopPathOnMove = isSelfLoop &&
+              (hadPersistedManualPath || manualPointsAtDragStart?.length >= 4);
             const preserveLaneManualPathOnMove =
               linkTouchesMovedNode &&
               hasManualPathMarker &&
@@ -4003,14 +4058,41 @@ class GoJSApp extends React.Component<{}, AppState> {
               try { rview.fromPortid = ""; } catch (_) { }
               try { rview.toPortid = ""; } catch (_) { }
             }
-            if (isSelfLoop && hadPersistedManualPath && ldata?.key) {
+            if (preserveSelfLoopPathOnMove && ldata?.key) {
               movedSelfLoopKeysWithPersistedPath.add(String(ldata.key));
             }
             const liveFromKey = link.fromNode?.data?.key ? String(link.fromNode.data.key) : "";
             const liveToKey = link.toNode?.data?.key ? String(link.toNode.data.key) : "";
-            if (linkTouchesMovedNode && isSelfLoop && hadPersistedManualPath) {
-              const selfLoopPoints = pickFirstNonEmptyLinkPoints(link?.points, previewPoints, ldata?.points, rview?.points);
+            const dragEndpoints = (myDiagram as any).__linkRouteEndpointsBeforeMove?.get(String(ldata?.key));
+            for (const [key, node, original] of [
+              [liveFromKey, link.fromNode, dragEndpoints?.from],
+              [liveToKey, link.toNode, dragEndpoints?.to],
+            ]) {
+              if (key && node && original) movedNodeDeltas.set(key, {
+                dx: node.location.x - original.x, dy: node.location.y - original.y,
+              });
+            }
+            if (linkTouchesMovedNode && preserveSelfLoopPathOnMove) {
+              const originalRoute = pickFirstNonEmptyLinkPoints(manualPointsAtDragStart, manuallyReshapedPoints, laneManualPoints, persistedPointsBeforeMove);
+              const delta = movedNodeDeltas.get(liveFromKey);
+              const selfLoopPoints = delta && originalRoute
+                ? shiftManualLinkEndpointSegments(originalRoute, { moveFrom: delta, moveTo: delta })
+                : pickFirstNonEmptyLinkPoints(previewPoints, link?.points, ldata?.points, rview?.points);
               if (Array.isArray(selfLoopPoints) && selfLoopPoints.length >= 4) {
+                translatedSelfLoopRoutes.set(String(ldata.key), [...selfLoopPoints]);
+                // Both ends belong to the same moved node. Translate the
+                // complete saved loop rather than accepting a router preview
+                // or reanchoring individual corners.
+                try {
+                  link.points = new go.List<go.Point>().addAll(selfLoopPoints.reduce((result: go.Point[], value: number, index: number) => {
+                    if (index % 2 === 0) result.push(new go.Point(value, selfLoopPoints[index + 1]));
+                    return result;
+                  }, []));
+                  (myDiagram as any).__reshapedLinkRoutes?.set(String(ldata.key), [...selfLoopPoints]);
+                } catch (_) { }
+                myDiagram.model.setDataProperty(ldata, "__manualPath", true);
+                link.adjusting = go.Link.None;
+                rview.__manualPath = true;
                 try { myDiagram.model.setDataProperty(ldata, "points", selfLoopPoints); } catch (_) { ldata.points = selfLoopPoints; }
                 try { myDiagram.model.setDataProperty(ldata, "routing", preservedRouting); } catch (_) { ldata.routing = preservedRouting; }
                 try { link.routing = uit.getRouting(preservedRouting); } catch (_) { }
@@ -4018,6 +4100,7 @@ class GoJSApp extends React.Component<{}, AppState> {
                 rview.routing = preservedRouting;
                 try {
                   if (ldata?.relshipview) {
+                    ldata.relshipview.__manualPath = true;
                     ldata.relshipview.points = selfLoopPoints;
                     ldata.relshipview.routing = preservedRouting;
                     if (ldata.relshipview.id !== rview.id) ldata.relshipview = rview;
@@ -4026,11 +4109,13 @@ class GoJSApp extends React.Component<{}, AppState> {
                 try {
                   const liveGoLink = myGoModel?.findLink?.(ldata?.key);
                   if (liveGoLink) {
+                    liveGoLink.__manualPath = true;
                     liveGoLink.points = selfLoopPoints;
                     liveGoLink.routing = preservedRouting;
                     liveGoLink.relshipview = rview;
                     liveGoLink.relviewRef = rview?.id || liveGoLink.relviewRef;
                     if (liveGoLink.data) {
+                      liveGoLink.data.__manualPath = true;
                       liveGoLink.data.points = selfLoopPoints;
                       liveGoLink.data.routing = preservedRouting;
                       liveGoLink.data.relshipview = rview;
@@ -4050,6 +4135,7 @@ class GoJSApp extends React.Component<{}, AppState> {
                     if (!entry || entry.key !== ldata?.key) return entry;
                     return {
                       ...entry,
+                      __manualPath: true,
                       points: [...selfLoopPoints],
                       routing: preservedRouting,
                       relshipview: rview,
@@ -4083,7 +4169,7 @@ class GoJSApp extends React.Component<{}, AppState> {
               if (!preserveManualPathOnMove) {
                 const desiredRouting = getDefaultRoutingForRelshipType(
                   rview?.name || rview?.relship?.name || rview?.typeview?.name,
-                  rview?.routing || rview?.typeview?.routing || myModelview?.routing || "Normal"
+                  preservedRouting
                 );
                 rview.routing = desiredRouting;
                 try { myDiagram.model.setDataProperty(ldata, "routing", desiredRouting); } catch (_) { }
@@ -4098,7 +4184,7 @@ class GoJSApp extends React.Component<{}, AppState> {
               try { link.points = new go.List<go.Point>(); } catch (_) { }
               rview.points = [];
             }
-            if (linkTouchesMovedNode && preserveManualPathOnMove) {
+            if (linkTouchesMovedNode && preserveManualPathOnMove && !isSelfLoop) {
               // A snapshot means the link has user-authored bends.  Do not use
               // GoJS's transient route here: it may already be the new automatic
               // diagonal.  Shift/re-anchor the route captured before the drag.
@@ -4116,7 +4202,11 @@ class GoJSApp extends React.Component<{}, AppState> {
                         moveTo: liveToKey ? movedNodeDeltas.get(liveToKey) || null : null,
                       }
                     );
-              const adjustedPoints =
+              const fromDelta = movedNodeDeltas.get(liveFromKey);
+              const toDelta = movedNodeDeltas.get(liveToKey);
+              const translatedTogether = fromDelta && toDelta &&
+                Math.abs(fromDelta.dx - toDelta.dx) < 0.01 && Math.abs(fromDelta.dy - toDelta.dy) < 0.01;
+              const adjustedPoints = translatedTogether ? shiftedPoints :
                 (Array.isArray(directLivePoints) && directLivePoints.length >= 4)
                   ? directLivePoints
                   : (reanchorManualLinkPoints(link, shiftedPoints, {
@@ -4124,6 +4214,7 @@ class GoJSApp extends React.Component<{}, AppState> {
                     anchorTo: Boolean(liveToKey && movedNodeKeys.has(liveToKey)),
                   }) || shiftedPoints);
               if (Array.isArray(adjustedPoints) && adjustedPoints.length >= 4) {
+                if (ldata?.key) movedManualLinkPoints.set(String(ldata.key), [...adjustedPoints]);
                 if (ldata?.key) movedManualLinkKeys.add(String(ldata.key));
                 try { myDiagram.model.setDataProperty(ldata, "points", adjustedPoints); } catch (_) { ldata.points = adjustedPoints; }
                 try { myDiagram.model.setDataProperty(ldata, "routing", preservedRouting); } catch (_) { ldata.routing = preservedRouting; }
@@ -4227,7 +4318,7 @@ class GoJSApp extends React.Component<{}, AppState> {
                     liveLink.data?.relshipview;
                   const desiredRouting = getDefaultRoutingForRelshipType(
                     liveRelview?.name || liveRelview?.relship?.name || liveRelview?.typeview?.name,
-                    liveRelview?.routing || liveRelview?.typeview?.routing || myModelview?.routing || "Normal"
+                    getMovedLinkRouting(liveLink, liveRelview, myModelview)
                   );
                   try { myDiagram.model.setDataProperty(liveLink.data, "routing", desiredRouting); } catch (_) { }
                   try { myDiagram.model.setDataProperty(liveLink.data, "points", []); } catch (_) { }
@@ -4311,10 +4402,10 @@ class GoJSApp extends React.Component<{}, AppState> {
                     );
                     const liveFromKey = liveLink.fromNode?.data?.key ? String(liveLink.fromNode.data.key) : "";
                     const liveToKey = liveLink.toNode?.data?.key ? String(liveLink.toNode.data.key) : "";
-                    const manualPoints = reanchorManualLinkPoints(liveLink, savedManualPoints, {
+                    const manualPoints = movedManualLinkPoints.get(linkKey) || (isSelfLoop ? pickFirstNonEmptyLinkPoints(translatedSelfLoopRoutes.get(linkKey), movePreviewPointsByLinkKey.get(linkKey), savedManualPoints) : reanchorManualLinkPoints(liveLink, savedManualPoints, {
                       anchorFrom: Boolean(liveFromKey && movedNodeKeys.has(liveFromKey)),
                       anchorTo: Boolean(liveToKey && movedNodeKeys.has(liveToKey)),
-                    }) || savedManualPoints;
+                    }) || savedManualPoints);
                     if (Array.isArray(manualPoints) && manualPoints.length >= 4) {
                       try { myDiagram.model.setDataProperty(liveLink.data, "points", manualPoints); } catch (_) { liveLink.data.points = manualPoints; }
                       try { myDiagram.model.setDataProperty(liveLink.data, "__manualPath", true); } catch (_) { liveLink.data.__manualPath = true; }
@@ -4348,7 +4439,7 @@ class GoJSApp extends React.Component<{}, AppState> {
                   try { myDiagram.model.setDataProperty(liveLink.data, "toPort", ""); } catch (_) { liveLink.data.toPort = ""; }
                   const desiredRouting = getDefaultRoutingForRelshipType(
                     liveRelview?.name || liveRelview?.relship?.name || liveRelview?.typeview?.name,
-                    liveRelview?.routing || liveRelview?.typeview?.routing || myModelview?.routing || "Normal"
+                    getMovedLinkRouting(liveLink, liveRelview, myModelview)
                   );
                   try { myDiagram.model.setDataProperty(liveLink.data, "routing", desiredRouting); } catch (_) { }
                   try { myDiagram.model.setDataProperty(liveLink.data, "__manualPath", false); } catch (_) { liveLink.data.__manualPath = false; }
@@ -4431,7 +4522,6 @@ class GoJSApp extends React.Component<{}, AppState> {
             this.deferredCallbacks.schedule(persistMovedManualLinks, 0);
             this.deferredCallbacks.schedule(persistMovedManualLinks, 50);
           }
-          let persistedTouchedSelfLoop = false;
           const movedSelfLoopKeys = new Set<string>();
           try {
             myDiagram.links.each((liveLink: go.Link) => {
@@ -4490,7 +4580,6 @@ class GoJSApp extends React.Component<{}, AppState> {
                 data = JSON.parse(JSON.stringify(data));
                 queueRelshipViewDispatch(this, context.dispatch || myDiagram.dispatch || this.state.dispatch, data, myDiagram);
               } catch (_) { }
-              persistedTouchedSelfLoop = true;
             });
           } catch (_) { }
           if (movedSelfLoopKeys.size > 0) {
@@ -4550,18 +4639,11 @@ class GoJSApp extends React.Component<{}, AppState> {
             this.deferredCallbacks.schedule(persistMovedSelfLoops, 0);
             this.deferredCallbacks.schedule(persistMovedSelfLoops, 50);
           }
-          if (persistedTouchedSelfLoop) {
-            try {
-              const jsnMetis = new jsn.jsnExportMetis(myMetis, true);
-              let data: any = { metis: jsnMetis };
-              data = JSON.parse(JSON.stringify(data));
-              (context.dispatch || myDiagram.dispatch || this.state.dispatch)?.({ type: 'LOAD_TOSTORE_PHDATA', data });
-            } catch (_) { }
-          }
           try { delete (myDiagram as any).__manualLinkMovePreview; } catch (_) {}
           try { delete (myDiagram as any).__laneManualLinkPointsBeforeMove; } catch (_) {}
           try { delete (myDiagram as any).__manualLinkPointsBeforeMove; } catch (_) {}
           try { delete (myDiagram as any).__effectiveDraggedNodeKeys; } catch (_) {}
+          delete (myDiagram as any).__linkRouteEndpointsBeforeMove;
           try { delete (myDiagram as any).__preserveLinkRoutesDuringDrag; } catch (_) {}
         }
         // Persist only relationship views whose visibility actually changed.
@@ -4793,11 +4875,8 @@ class GoJSApp extends React.Component<{}, AppState> {
             // Skip groups - they already set their locks during group processing
             if (part instanceof go.Group) continue;
             if (part instanceof go.Node && part.data?.key !== undefined && part.data?.key !== null) {
-              // Skip nodes that already have locks (set during changeNodeSizeAndPos processing)
-              const hasExistingLock = preserveIncomingNodeStateByKey.has(String(part.data?.key)) ||
-                preserveIncomingNodeStateByKey.has(String(part.data?.objviewRef)) ||
-                preserveIncomingNodeStateByKey.has(String(part.data?.objectview?.id));
-              if (hasExistingLock) continue;
+              // Refresh earlier locks for this drop; a second drag can finish
+              // before the previous lock expires.
               const aliases = [
                 part.data?.key,
                 part.data?.objviewRef,
@@ -7084,6 +7163,8 @@ break;
   let toModelview = myModelview;
   let copiedNodes = new Array();
   let pastedNodes = new Array();
+  const pastedBySourceView = new Map<string, any>();
+  const pastedByView = new Map<string, any>();
   // Remember copied nodes
   let it = selection.iterator;
   while (it.next()) {
@@ -7101,7 +7182,6 @@ break;
       if (copiedNodeKey?.length == gjsNode.key.length) {
         pasteAnotherModelview = true;
         pastedNodeKey = utils.createGuid();
-        gjsNode.key = pastedNodeKey;
         toModelview = myModelview;
         toGoModel = myGoModel;
         // toGoModel = new gjs.goModel(utils.createGuid(), toModelview.name, toModelview);
@@ -7144,11 +7224,13 @@ break;
       myPastedNode.goNodeId = myPastedNode.objviewId;
       myPastedNode.objectview = new akm.cxObjectView(myPastedNode.objviewId, myPastedNode.name,
         myPastedNode.object, myCopiedNode.descr, toModelview);
-      gjsNode.key = myPastedNode.objviewId;
       uic.copyObjviewAttributes(myPastedNode.objectview, myCopiedNode.objectview);
       myPastedNode.loc = gjsNode.loc;
       myPastedNode.size = gjsNode.size;
-      myPastedNode.gjsKey = gjsNode.key;
+      myPastedNode.gjsKey = myPastedNode.objviewId;
+      myPastedNode.livePart = it.value;
+      pastedBySourceView.set(String(myCopiedNode.objviewId), myPastedNode);
+      pastedByView.set(String(myPastedNode.objviewId), myPastedNode);
       const pastedLiveGroupKey =
         typeof gjsNode?.group === "string" && gjsNode.group.length > 0
           ? String(gjsNode.group)
@@ -7169,7 +7251,7 @@ break;
       myPastedNode.objectview.readOnly = readOnly;
       myPastedNode.objecttype = myCopiedNode.objecttype;
       try {
-        myDiagram.model.setDataProperty(gjsNode, "key", myPastedNode.objviewId);
+        myDiagram.model.setKeyForNodeData(gjsNode, myPastedNode.objviewId);
       } catch (_) {
         try { gjsNode.key = myPastedNode.objviewId; } catch (_err) { }
       }
@@ -7214,6 +7296,7 @@ break;
         myPastedNode.goNode = existingPastedGoNode;
       } else {
         myPastedNode.goNode = new gjs.goObjectNode(myPastedNode.goNodeId, toGoModel, myPastedNode.objectview);
+        myPastedNode.goNode.loadNodeContent(toGoModel);
         myPastedNode.goNode.group = myPastedNode.group;
         toGoModel.addNode(myPastedNode.goNode);
       }
@@ -7224,18 +7307,18 @@ break;
       if (debug) console.log('Checkpoint');
     }
   }
+  // All IDs exist now. Remap membership by source identity, never by name:
+  // same-name lookup can modify an original view instead of its pasted copy.
   for (let i = 0; i < copiedNodes.length; i++) {
-    const cNode1 = copiedNodes[i];
-    const cGroup = myMetis.getNodeGroup(cNode1);
-    if (cGroup?.length > 0) { // group key
-      const pNode = myMetis.getNodeByGroup(pastedNodes, cGroup);
-      if (pNode) {
-        pNode.group = "";
-        // Find pnode
-        let childNodeView = toModelview.findObjectViewByName(pNode.name);
-        childNodeView.group = pNode.objviewId;
-      }
-    }
+    const sourceGroup = copiedNodes[i].group || copiedNodes[i].objectview?.group || "";
+    const pasted = pastedNodes[i];
+    const parent = pastedBySourceView.get(String(sourceGroup));
+    const originalParent = sourceGroup ? myDiagram.findNodeForKey(sourceGroup) : null;
+    const group = parent?.objviewId || (originalParent instanceof go.Group ? sourceGroup : '');
+    pasted.group = group;
+    pasted.objectview.group = group;
+    pasted.goNode.group = group;
+    myDiagram.model.setGroupKeyForNodeData(pasted.livePart.data, group || undefined);
   }
 
   // Now handle the relationships
@@ -7253,55 +7336,51 @@ break;
       const copiedRelviewid = gjsLink.fromLink.key;
       const copiedRelview = myMetis.findRelationshipView(copiedRelviewid);
 
-      let copiedRelship = copiedRelview?.relship;
-      const copiedFromObject = copiedRelship.fromObject;
-      const copiedToObject = copiedRelship.toObject;
-
-      let pastedFromObject = null;
-      let pastedFromObjview = null;
-      for (let i = 0; i < pastedNodes.length; i++) {
-        const node = pastedNodes[i];
-        const objtype = node.objecttype;
-        const objname = node.name;
-        if (objtype && copiedFromObject.name === objname) {
-          if (copiedFromObject.type.id === objtype.id) {
-            pastedFromObject = node.object;
-            pastedFromObjview = node.objectview;
-          }
-        }
-      }
-      let pastedToObject = null;
-      let pastedToObjview = null;
-      for (let i = 0; i < pastedNodes.length; i++) {
-        const node = pastedNodes[i];
-        const objtype = node.objecttype;
-        const objname = node.name;
-        if (objtype && copiedToObject.name === objname) {
-          if (copiedToObject.type.id === objtype.id) {
-            pastedToObject = node.object;
-            pastedToObjview = node.objectview;
-          }
-        }
+      const copiedRelship = copiedRelview?.relship;
+      const fromCopy = pastedBySourceView.get(String(copiedRelview?.fromObjview?.id)) ||
+        pastedByView.get(String(n.fromNode?.key));
+      const toCopy = pastedBySourceView.get(String(copiedRelview?.toObjview?.id)) ||
+        pastedByView.get(String(n.toNode?.key));
+      if (!copiedRelship || !fromCopy || !toCopy) {
+        myDiagram.model.removeLinkData(gjsLink);
+        continue;
       }
 
-      let pastedRelship = new akm.cxRelationship(utils.createGuid(), copiedRelship.type, pastedFromObject, pastedToObject, copiedRelship.name, copiedRelship.description);
+      const pastedFromObject = fromCopy.object;
+      const pastedToObject = toCopy.object;
+      const pastedFromObjview = fromCopy.objectview;
+      const pastedToObjview = toCopy.objectview;
+      const pastedRelship = new akm.cxRelationship(utils.createGuid(), copiedRelship.type, pastedFromObject, pastedToObject, copiedRelship.name, copiedRelship.description);
+      myModel.addRelationship(pastedRelship);
+      myMetis.addRelationship(pastedRelship);
+      pastedFromObject?.addOutputrel(pastedRelship);
+      pastedToObject?.addInputrel(pastedRelship);
 
       const relviewId = utils.createGuid();
-      gjsLink.key = relviewId;
+      myDiagram.model.setKeyForLinkData(gjsLink, relviewId);
       let pastedRelview = new akm.cxRelationshipView(relviewId, copiedRelview.name, pastedRelship, copiedRelview.description);
       pastedRelview.fromObjview = pastedFromObjview;
       pastedRelview.toObjview = pastedToObjview;
-      const pastedLink = new gjs.goRelshipLink(relviewId, toGoModel, pastedRelview);
+      pastedFromObjview?.addOutputRelview(pastedRelview);
+      pastedToObjview?.addInputRelview(pastedRelview);
       uic.copyRelviewAttributes(pastedRelview, copiedRelview);
 
       // Handle points
-      const points = [];
-      for (let it = gjsLink.points.iterator; it?.next();) {
-        const point = it.value;
-        points.push(point.x)
-        points.push(point.y)
-      }
-      pastedRelview.points = points;
+      const manual = copiedRelview.__manualPath ?? hasExplicitSavedLinkPath(copiedRelview.points);
+      pastedRelview.__manualPath = manual;
+      pastedRelview.fromPortid = copiedRelview.fromPortid;
+      pastedRelview.toPortid = copiedRelview.toPortid;
+      pastedRelview.points = manual ? pickFirstNonEmptyLinkPoints(n.points, gjsLink.points) : [];
+      const pastedLink = new gjs.goRelshipLink(relviewId, toGoModel, pastedRelview);
+      pastedLink.fromNode = fromCopy.goNode;
+      pastedLink.toNode = toCopy.goNode;
+      pastedLink.loadLinkContent(toGoModel);
+      myDiagram.model.setFromKeyForLinkData(gjsLink, pastedFromObjview?.id);
+      myDiagram.model.setToKeyForLinkData(gjsLink, pastedToObjview?.id);
+      myDiagram.model.setDataProperty(gjsLink, 'relshipview', pastedRelview);
+      myDiagram.model.setDataProperty(gjsLink, 'relviewRef', relviewId);
+      myDiagram.model.setDataProperty(gjsLink, '__manualPath', manual);
+      myDiagram.model.setDataProperty(gjsLink, 'fromLink', null);
 
       toGoModel.addLink(pastedLink);
       toModelview.addRelationshipView(pastedRelview);
@@ -7320,6 +7399,9 @@ break;
     const myGoNode = pastedNode?.goNode || toGoModel.findNode(pastedNode?.goNodeId) || toGoModel.findNodeByViewId?.(pastedNode?.objviewId);
     if (!myGoNode) continue;
     const myObjectview: akm.cxObjectView = myGoNode.objectview;
+    // Preserve copied top-level membership. Geometry overlap with the source
+    // container must not turn the pasted container into a child of itself/source.
+    if (!pastedNode.group) continue;
     const liveNodePart = myDiagram.findNodeForKey(myGoNode.key) as go.Node | null;
     const liveContainingGroupKey =
       liveNodePart?.containingGroup instanceof go.Group && liveNodePart.containingGroup.key !== undefined && liveNodePart.containingGroup.key !== null
@@ -7366,9 +7448,9 @@ break;
       if (isGroupLikeNode(myGoNode, myObjectview)) {
         const parentPart = myDiagram.findNodeForKey(goParentGroup.key) as go.Group | null;
         resizeGroupToHalfParent(myDiagram, myGoNode, myGoNode, parentPart);
-        scale = applyDerivedScaleToPart(myDiagram, myGoNode, parentPart, myObjectview, myGoNode);
+        scale = applyDerivedScaleToPart(myDiagram, liveNodePart, parentPart, myObjectview, myGoNode);
       } else {
-        scale = applyDerivedScaleToPart(myDiagram, myGoNode, myDiagram.findNodeForKey(goParentGroup.key) as go.Group | null, myObjectview, myGoNode);
+        scale = applyDerivedScaleToPart(myDiagram, liveNodePart, myDiagram.findNodeForKey(goParentGroup.key) as go.Group | null, myObjectview, myGoNode);
       }
       myObjectview.scale = scale;
       const scaledLoc = uic.scaleNodeLocation1(goParentGroup, myGoNode);
@@ -7714,7 +7796,7 @@ break;
         try { data.routing = preservedRouting; } catch (_err) {}
       }
       try { link.routing = uit.getRouting(preservedRouting); } catch (_) { }
-      try { link.adjusting = go.Link.End; } catch (_) { }
+      try { link.adjusting = link.fromNode === link.toNode ? go.Link.None : go.Link.End; } catch (_) { }
     }
     try { myDiagram.model.setDataProperty(data, "__manualPath", hasManualPath); } catch (_) {
       try { data.__manualPath = hasManualPath; } catch (_err) {}

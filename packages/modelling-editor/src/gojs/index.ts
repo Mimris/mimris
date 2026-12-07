@@ -19,3 +19,4 @@ export * from './groupResize.js';
 export * from './geometryHistory.js';
 export * from './diagramLayout.js';
 export * from './laneContent.js';
+export { PreservedSelfLink } from './PreservedSelfLink.js';

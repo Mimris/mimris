@@ -8,7 +8,7 @@ import * as go from 'gojs';
 // Execute the production queue functions without mounting the application shell.
 const source = readFileSync(new URL('../../packages/modelling-editor/src/components/ModellingCanvas.tsx', import.meta.url), 'utf8');
 const parsed = ts.createSourceFile('GoJSApp.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-const names = ['safeJsonCloneForDispatch', 'disposeQueuedViewDispatches', 'queueObjectViewDispatch', 'queueRelshipViewDispatch', 'flushQueuedDiagramDispatches'];
+const names = ['safeJsonCloneForDispatch', 'disposeQueuedViewDispatches', 'queueObjectViewDispatch', 'queueRelshipViewDispatch', 'flushQueuedDiagramDispatches', 'preserveLiveRelationshipAppearance'];
 const queueSource = readFileSync(new URL('../../packages/modelling-editor/src/runtime/viewDispatch.ts', import.meta.url), 'utf8');
 const queueParsed = ts.createSourceFile('viewDispatch.ts', queueSource, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 const functions = queueParsed.statements.filter(node => ts.isFunctionDeclaration(node) && names.includes(node.name?.text));

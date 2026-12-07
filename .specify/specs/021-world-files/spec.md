@@ -2,7 +2,7 @@
 
 The Modeller opens portable AI Workspace World JSON and saves an independent World copy. The File menu retains legacy imports. World is the save format for the modelling session.
 
-The hamburger menu shows **Open World File…**, **Save World as File…**, and **Mimris Templates**. **Project Tools** holds GitHub project commands, **Open Local File…** for Project files, older file imports, and remote Universe commands. OSDU import remains available in the toolbar.
+The hamburger menu shows **Open World File…**, **Save World File…**, and **Mimris Templates**. **Project Tools** holds GitHub project commands, **Open Local File…** for Project files, older file imports, and remote Universe commands. OSDU import remains available in the toolbar.
 
 Open validates the file before replacing the current editor state. The original snapshot stays separate from Redux. Redux owns the edited model and focus. Save As flushes pending diagram dispatches, reads Redux, and writes the edited model into a copy of the snapshot. Retain the source World identity inside the file so bundled documents and saved Preview runs resolve when AI Workspace imports the copy. Opening or editing a file does not replace the browser recovery for the previous project.
 

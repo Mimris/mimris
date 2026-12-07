@@ -91,7 +91,7 @@ export default function LoadFile({ buttonLabel, className, legacyOnly = false }:
                     </Button>
                     <input type="file" accept=".json,application/json" hidden ref={worldInput}
                         aria-label="World file" onChange={event => void read(event, 'world')} />
-                    <Button outline color="primary" disabled={reading} onClick={save}>Save World as File…</Button>
+                    <Button outline color="primary" disabled={reading} onClick={save}>Save World File…</Button>
                 </div>}
                 {reading && <p className="mt-2 mb-0" role="status">Reading file…</p>}
                 {status && <p className="mt-2 mb-0" role="status">{status}</p>}

@@ -200,6 +200,12 @@ export function handleInputChange(myMetis: akm.cxMetis, props: any, value: strin
     const numericValue = Number(rawValue);
     return Number.isFinite(numericValue) ? numericValue : rawValue;
   };
+  if (context?.what === 'editObject' && propname === 'displayLabel') {
+    const selected = context.myContext.object;
+    const object = myMetis.findObject(selected?.id) || selected;
+    if (object) object.displayLabel = value;
+    return;
+  }
   const nextObjectviewValue = coerceNumericObjectviewValue(propname, value);
   if (context?.what === 'editObjectview' && propname !== 'name') {
     const diagram = context.myDiagram || myMetis.myDiagram;
@@ -1639,6 +1645,13 @@ export function handleCloseModal(selectedData: any, props: any, modalContext: an
       let object = objview.object;
       if (!object) object = myMetis.findObject(objview.objectRef);
       if (object) {
+        myDiagram.model.commit(model => {
+          myDiagram.nodes.each(part => {
+            if (part.data?.objRef !== object.id) return;
+            const displayName = uic.ontologyDisplayName(myModel, object, part.data.name);
+            if (displayName !== undefined) model.setDataProperty(part.data, 'ontologyDisplayName', displayName);
+          });
+        }, 'update-object-label');
         const jsnObj = new jsn.jsnObject(object);
         let dataObj = safeClone(jsnObj);
         myMetis.myDiagram.dispatch({ type: 'UPDATE_OBJECT_PROPERTIES', data: dataObj })

@@ -600,115 +600,89 @@ export class cxMetis {
         }
         this.metamodels = mmodels;
         if (debug) console.log('471 metamodels, mmodels', metamodels, mmodels);
-        // Import models
-        const models = (importedData) && importedData.models;
-        if (models && models.length) {
-            for (let i = 0; i < models.length; i++) {
-                const item = models[i];
-                const model = new cxModel(item.id, item.name, null, item.description);
-                this.addModel(model);
-                let items = (importedData) && importedData.models;
-                if (items && items.length) {
-                    for (let i = 0; i < items.length; i++) {
-                        const item = items[i];
-                        if (includeDeleted || !item.markedAsDeleted) {
-                            const model = new cxModel(item.id, item.name, null, item.description);
-                            if (!model) continue;
-                            this.addModel(model);
-
-                            // Objects, relationships and ports
-                            let objs = item.objects;
-                            if (objs && objs.length) {
-                                for (let i = 0; i < objs.length; i++) {
-                                    const item = objs[i];
-                                    if (!item) continue;
-                                    if (includeDeleted || !item.markedAsDeleted) {
-                                        const obj = new cxObject(item.id, item.name, null, item.description);
-                                        if (!obj) continue;
-                                        for (let k in item) {
-                                            obj[k] = item[k];
-                                        }
-                                        model.addObject(obj);
-                                        this.addObject(obj);
-                                    }
+        // Register each model once before importing its owned records.
+        const models = importedData.models ?? [];
+        for (const item of models) {
+            this.addModel(new cxModel(item.id, item.name, null, item.description));
+        }
+        for (const item of models) {
+            if (!includeDeleted && item.markedAsDeleted) continue;
+            const model = this.findModel(item.id);
+            if (!model) continue;
+            // Objects, relationships and ports
+            let objs = item.objects;
+            if (objs && objs.length) {
+                for (let i = 0; i < objs.length; i++) {
+                    const item = objs[i];
+                    if (!item) continue;
+                    if (includeDeleted || !item.markedAsDeleted) {
+                        const obj = new cxObject(item.id, item.name, null, item.description);
+                        if (!obj) continue;
+                        for (let k in item) {
+                            obj[k] = item[k];
+                        }
+                        model.addObject(obj);
+                        this.addObject(obj);
+                    }
+                }
+            }
+            let rels = item.relships;
+            if (rels && rels.length) {
+                for (let i = 0; i < rels.length; i++) {
+                    const item = rels[i];
+                    if (item && (includeDeleted || !item.markedAsDeleted)) {
+                        const rel = new cxRelationship(item.id, null, null, null, item.name, item.description);
+                        if (!rel) continue;
+                        for (let k in item) {
+                            rel[k] = item[k];
+                        }
+                        model.addRelationship(rel);
+                        this.addRelationship(rel);
+                    }
+                }
+            }
+            // Model views
+            let mvs = item.modelviews;
+            if (mvs && mvs.length) {
+                for (let i = 0; i < mvs.length; i++) {
+                    const item = mvs[i];
+                    if (includeDeleted || !item.markedAsDeleted) {
+                        if (debug) console.log('237 initImport', item);
+                        const mv = new cxModelView(item.id, item.name, null, item.description);
+                        if (!mv) continue;
+                        mv.layout = item.layout;
+                        mv.routing = item.routing;
+                        mv.linkcurve = item.linkcurve;
+                        mv.showCardinality = item.showCardinality;
+                        mv.showRelshipNames = item.showRelshipNames;
+                        mv.askForRelshipName = item.askForRelshipName;
+                        mv.includeInheritedReltypes = item.includeInheritedReltypes;
+                        model.addModelView(mv);
+                        this.addModelView(mv);
+                        mv.setModel(model);
+                        // Object views and relationship views
+                        let views = item.objectviews;
+                        if (views && views.length) {
+                            for (let i = 0; i < views.length; i++) {
+                                const item = views[i];
+                                if (includeDeleted || !item.markedAsDeleted) {
+                                    const objview = new cxObjectView(item.id, item.name, null, item.description);
+                                    objview.markedAsDeleted = item.markedAsDeleted;
+                                    if (!objview) continue;
+                                    mv.addObjectView(objview);
+                                    this.addObjectView(objview);
                                 }
                             }
-                            let rels = item.relships;
-                            if (rels && rels.length) {
-                                for (let i = 0; i < rels.length; i++) {
-                                    const item = rels[i];
-                                    if (item && (includeDeleted || !item.markedAsDeleted)) {
-                                        const rel = new cxRelationship(item.id, null, null, null, item.name, item.description);
-                                        if (!rel) continue;
-                                        for (let k in item) {
-                                            rel[k] = item[k];
-                                        }
-                                        model.addRelationship(rel);
-                                        this.addRelationship(rel);
-                                    }
-                                }
-                            }
-                            // let ports = item.ports;
-                            // if (ports && ports.length) {
-                            //     for (let i = 0; i < ports.length; i++) {
-                            //         const item = ports[i];
-                            //         if (includeDeleted || !item.markedAsDeleted) { 
-                            //             const port = new cxPort(item.id, item.name, item.description);
-                            //             for (let k in item) {
-                            //                 port[k] = item[k];
-                            //             }
-                            //             if (!port) continue;
-                            //             model.addPort(port);
-                            //             this.addPort(port);
-                            //         }
-                            //     }
-                            // }
-                            // Model views
-                            let mvs = item.modelviews;
-                            if (mvs && mvs.length) {
-                                for (let i = 0; i < mvs.length; i++) {
-                                    const item = mvs[i];
-                                    if (includeDeleted || !item.markedAsDeleted) {
-                                        if (debug) console.log('237 initImport', item);
-                                        const mv = new cxModelView(item.id, item.name, null, item.description);
-                                        if (!mv) continue;
-                                        mv.layout = item.layout;
-                                        mv.routing = item.routing;
-                                        mv.linkcurve = item.linkcurve;
-                                        mv.showCardinality = item.showCardinality;
-                                        mv.showRelshipNames = item.showRelshipNames;
-                                        mv.askForRelshipName = item.askForRelshipName;
-                                        mv.includeInheritedReltypes = item.includeInheritedReltypes;
-                                        model.addModelView(mv);
-                                        this.addModelView(mv);
-                                        mv.setModel(model);
-                                        // Object views and relationship views
-                                        let views = item.objectviews;
-                                        if (views && views.length) {
-                                            for (let i = 0; i < views.length; i++) {
-                                                const item = views[i];
-                                                if (includeDeleted || !item.markedAsDeleted) {
-                                                    const objview = new cxObjectView(item.id, item.name, null, item.description);
-                                                    objview.markedAsDeleted = item.markedAsDeleted;
-                                                    if (!objview) continue;
-                                                    mv.addObjectView(objview);
-                                                    this.addObjectView(objview);
-                                                }
-                                            }
-                                        }
-                                        views = item.relshipviews;
-                                        if (views && views.length) {
-                                            for (let i = 0; i < views.length; i++) {
-                                                const item = views[i];
-                                                if (item && (includeDeleted || !item.markedAsDeleted)) {
-                                                    const relview = new cxRelationshipView(item.id, item.name, null, item.description);
-                                                    if (!relview) continue;
-                                                    mv.addRelationshipView(relview);
-                                                    this.addRelationshipView(relview);
-                                                }
-                                            }
-                                        }
-                                    }
+                        }
+                        views = item.relshipviews;
+                        if (views && views.length) {
+                            for (let i = 0; i < views.length; i++) {
+                                const item = views[i];
+                                if (item && (includeDeleted || !item.markedAsDeleted)) {
+                                    const relview = new cxRelationshipView(item.id, item.name, null, item.description);
+                                    if (!relview) continue;
+                                    mv.addRelationshipView(relview);
+                                    this.addRelationshipView(relview);
                                 }
                             }
                         }
@@ -8893,6 +8867,7 @@ export class cxInstance extends cxMetaObject {
 }
 
 export class cxObject extends cxInstance {
+    declare displayLabel?: string;
     ports: cxPort[] | null;
     objectviews: cxObjectView[] | null;
     constructor(id: string, name: string, type: cxObjectType | null, description: string) {

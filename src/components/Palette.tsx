@@ -107,7 +107,7 @@ const Palette = React.forwardRef((props: any, ref: any) => {
     const model = props.metis?.models?.find((m: any) => m?.id === focusModel?.id);
     // const mmodel = props.metis?.metamodels?.find((m: any) => m?.id === props.metis?.currentMetamodel);
     const mmodel = props.metis?.metamodels?.find((m: any) => m?.id === model?.metamodelRef);
-    if (props.myMetis && props.metis) {
+    if (props.myMetis && props.metis && !props.runtimeHydrated) {
       hydrateEditorRuntime(props.myMetis, props.metis, true);
     }
     setSelMetamodelName(mmodel?.name);

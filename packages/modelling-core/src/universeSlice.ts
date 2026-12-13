@@ -365,12 +365,8 @@ const resolveFocusableModelview = (model: any, requestedModelview: any = null) =
     const modelviews: any[] = Array.isArray(model?.modelviews) ? model.modelviews.filter(Boolean) : [];
     if (!modelviews.length) return null;
 
-    const requested = requestedModelview
-        ? modelviews.find((modelview) => (
-            modelview?.id === requestedModelview?.id ||
-            modelview?.name === requestedModelview?.name
-        ))
-        : null;
+    const requested = (requestedModelview?.id && modelviews.find(view => view.id === requestedModelview.id))
+        || (requestedModelview?.name && modelviews.find(view => view.name === requestedModelview.name));
     if (requested) return requested;
 
     return modelviews.find(hasRenderableModelviewContent) || modelviews[0] || null;
@@ -385,12 +381,8 @@ const normalizeFocusForMetis = (metis: unknown, focus: unknown) => {
     if (!models.length) return focus;
 
     const requestedModel = focusRecord.focusModel;
-    const resolvedModel = requestedModel
-        ? models.find((model) => (
-            model?.id === requestedModel?.id ||
-            model?.name === requestedModel?.name
-        ))
-        : null;
+    const resolvedModel = (requestedModel?.id && models.find(model => model?.id === requestedModel.id))
+        || (requestedModel?.name && models.find(model => model?.name === requestedModel.name));
     const focusModel = resolvedModel || models[0] || focusRecord.focusModel;
     const focusModelview = resolveFocusableModelview(focusModel, focusRecord.focusModelview)
         || focusRecord.focusModelview;
@@ -788,6 +780,11 @@ export const openLegacyUniverseSnapshot = (snapshot: LegacyUniverseSnapshot) =>
 
 export const setUniverseState = createAction<SharedUniverseState>('universe/setUniverseState');
 export const replaceUniverseState = createAction<SharedUniverseState>('universe/replaceUniverseState');
+export const receiveLiveWorldRevision = createAction<{
+    worldId: string;
+    revision: number;
+    snapshot: LegacyUniverseSnapshot;
+}>('universe/receiveLiveWorldRevision');
 export const setUniversePhData = createAction<LegacyPhData>('universe/setUniversePhData');
 export const replaceUniversePhData = createAction<LegacyPhData>('universe/replaceUniversePhData');
 export const setUniverseDomain = createAction<unknown>('universe/setUniverseDomain');
@@ -809,7 +806,7 @@ export type UniverseLoadKind = keyof typeof universeLoadTypes;
 export const loadUniverseResult = createAction<{ kind: UniverseLoadKind; data: unknown }>('universe/loadResult');
 export const isUniverseLoadAction = (action: AnyAction): boolean =>
     loadUniverseResult.match(action) || Object.values(universeLoadTypes).some(type => type === action.type)
-    || setUniverseState.match(action) || replaceUniverseState.match(action);
+    || setUniverseState.match(action) || replaceUniverseState.match(action) || receiveLiveWorldRevision.match(action);
 
 export const isUniversePartialLoadAction = (action: AnyAction): boolean =>
     loadUniverseFocus.match(action) || setUniversePhData.match(action) || replaceUniversePhData.match(action)
@@ -891,6 +888,24 @@ const reduceUniverseOperations = (
 ): SharedUniverseState => {
     if (loadUniverseResult.match(action)) {
         return reduceUniverseOperations(state, { type: universeLoadTypes[action.payload.kind], data: action.payload.data });
+    }
+    if (receiveLiveWorldRevision.match(action)) {
+        const { worldId, revision, snapshot } = action.payload;
+        const live = asRecord(state.compatibility.phDataMetadata?.liveWorldRevision);
+        if (!worldId || !Number.isSafeInteger(revision) || revision < 1 ||
+            (live.worldId && (live.worldId !== worldId || revision <= live.revision))) return state;
+
+        const next = buildUniverseStateFromLegacy({
+            ...snapshot,
+            phUser: state.user,
+            phFocus: live.worldId ? state.world.focus : snapshot.phFocus,
+            phData: {
+                ...asRecord(snapshot.phData),
+                localWorldFileSession: worldId,
+                liveWorldRevision: { worldId, revision },
+            },
+        });
+        return next;
     }
     if (replaceUniverseState.match(action)) {
         const normalizedMetis = normalizeModelviewObjectviewIdentities(

@@ -253,7 +253,8 @@ export function buildGoPalette(metamodel: akm.cxMetaModel, metis: akm.cxMetis, i
 export function buildObjectPalette(
   objects: akm.cxObject[],
   relships: akm.cxRelship[] = [],
-  includeDeleted: boolean = false
+  includeDeleted: boolean = false,
+  model?: akm.cxModel
 ): { nodeArray: any[]; linkArray: any[] } {
   relships = relships || []; // Ensure relships is always an array
   const myGoObjectPalette = new gjs.goModel(utils.createGuid(), "myObjectPalette", null);
@@ -308,6 +309,7 @@ export function buildObjectPalette(
         node.addData(vdata);
         node.objectview = objview; // <-- Assign objectview to node
         node.object = obj;         // <-- Assign object to node for lookup
+        node.ontologyDisplayName = uic.ontologyDisplayName(model, obj, node.name);
         nodeArray.push(node);
         objectViewMap[obj.id] = objview; // <-- Map object id to objectview
     }
@@ -470,6 +472,7 @@ export function buildGoModel(metis: akm.cxMetis, model: akm.cxModel, modelview: 
         myGoModel.addNode(node);
         const defaultObjectName = String(objview.name || obj?.name || objtype?.name || '').trim();
         node.name = defaultObjectName;
+        node.ontologyDisplayName = uic.ontologyDisplayName(model, obj, node.name);
         if (!String(objview.name || '').trim() && defaultObjectName) objview.setName(defaultObjectName);
         if (!String(obj?.name || '').trim() && defaultObjectName) obj.setName(defaultObjectName);
         const object = node.object as akm.cxObject | null;
@@ -554,6 +557,7 @@ export function buildGoModel(metis: akm.cxMetis, model: akm.cxModel, modelview: 
           if (!hasObjectViewIcon && typeof obj?.['icon'] === 'string') node.icon = obj['icon'];
         }
         node.name = String(objview.name || obj?.name || objtype?.name || '').trim();
+        node.ontologyDisplayName = uic.ontologyDisplayName(model, obj, node.name);
         if (node.object['proposedType'])
           node.typename = node.object['proposedType'];
         myGoModel.addNode(node);

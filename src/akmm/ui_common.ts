@@ -3191,6 +3191,12 @@ export function addItemToList(list: any, item: any) {
     list?.push(item);
 }
 
+export function ontologyDisplayName(model: akm.cxModel, object: akm.cxObject, viewName: string): string | undefined {
+    if (model?.modelRole !== 'ontology' && model?.metamodel?.name !== 'ONTOLOGY_META') return undefined;
+    const label = typeof object?.displayLabel === 'string' ? object.displayLabel.trim() : '';
+    return label || (object?.name !== viewName ? object?.name : '') || '';
+}
+
 export function isPropIncluded(k: string, type: akm.cxType, includeInherited: boolean): boolean {
     let retVal = true;
     if (k === '__gohashid') retVal = false;

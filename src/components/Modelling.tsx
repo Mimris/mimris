@@ -101,29 +101,6 @@ const Modelling = (props: any) => {
   let curmodview = (curmod && modelviews && focusModelview?.id) && modelviews.find((mv: any) => mv.id === focusModelview.id)
   if (!curmodview) curmodview = modelviews[0] || null
 
-  const focusedMetamodel = metis?.metamodels?.find((mm: any) => mm?.id === curmod?.metamodelRef) || null;
-  const generationContentKey = useMemo(() => {
-    try {
-      return JSON.stringify({
-        model: curmod || null,
-        metamodel: focusedMetamodel,
-        focusModelId: focusModel?.id || '',
-        focusModelviewId: focusModelview?.id || '',
-      });
-    } catch (_) {
-      return [
-        metis?.id || '',
-        curmod?.id || '',
-        curmodview?.id || '',
-        curmod?.objects?.length || 0,
-        curmod?.relships?.length || 0,
-        focusedMetamodel?.objecttypes?.length || 0,
-        focusedMetamodel?.relshiptypes?.length || 0,
-      ].join(':');
-    }
-  }, [metis, curmod, curmodview?.id, focusedMetamodel, focusModel?.id, focusModelview?.id]);
-
-
   if (debug) console.log('130 Modelling curmodview', curmod, curmodview, models, focusModel?.name, focusModelview?.name);
 
   const focusTargetModel = phFocus?.focusTargetModel
@@ -137,7 +114,8 @@ const Modelling = (props: any) => {
   if (activetabindex < 0) activetabindex = 0;
 
   const myMetisRef = useRef<any>(null);
-  const importedGenerationContentKeyRef = useRef<string>('');
+  const importedMetisRef = useRef(null);
+  const runtimeFocusRef = useRef('');
   if (!myMetisRef.current) {
     myMetisRef.current = new akm.cxMetis();
   }
@@ -153,9 +131,14 @@ const Modelling = (props: any) => {
     });
     return () => { unbind(); draft?.dispose(); };
   }, [myMetis, store, dispatch, props.createDraftPersistence]);
-  if (metis && myMetis?.importData && importedGenerationContentKeyRef.current !== generationContentKey) {
+  const needsHydration = metis && importedMetisRef.current !== metis;
+  if (needsHydration) {
     hydrateEditorRuntime(myMetis, metis, true);
-    importedGenerationContentKeyRef.current = generationContentKey;
+    importedMetisRef.current = metis;
+  }
+  const runtimeFocusKey = JSON.stringify([curmod?.id, curmodview?.id]);
+  if (metis && (needsHydration || runtimeFocusRef.current !== runtimeFocusKey)) {
+    runtimeFocusRef.current = runtimeFocusKey;
     const hydratedModel =
       (focusModel?.id && myMetis.findModel?.(focusModel.id)) ||
       myMetis.currentModel ||
@@ -177,7 +160,7 @@ const Modelling = (props: any) => {
     if (!debug) console.log('136 Modelling', mmToggle )
     dispatch({ type: 'TAB', data: (!mmToggle) ? 'metamodel' : 'model' });
     myMetis.modelType = (!mmToggle) ? 'Metamodelling' : 'Modelling';
-    if (!debug) console.log('139 Modelling', myMetis.modelType, myMetis)
+    if (debug) console.log('139 Modelling', myMetis.modelType, myMetis)
   }, [mmToggle])
 
 
@@ -199,6 +182,7 @@ const Modelling = (props: any) => {
         links: Array.isArray(goModel?.links) ? [...goModel.links] : [],
         modelId: phFocus?.focusModel?.id || null,
         modelviewId: phFocus?.focusModelview?.id || null,
+        refreshKey: runtimeRefreshKey,
         version: (snapshot?.version || 0) + 1,
       }))
       setActiveTab(activetabindex)
@@ -208,7 +192,7 @@ const Modelling = (props: any) => {
     return () => {
       cancelled = true;
     }
-  }, [phFocus?.focusModel?.id, phFocus?.focusModelview?.id, runtimeRefreshKey, refresh, generationContentKey])
+  }, [phFocus?.focusModel?.id, phFocus?.focusModelview?.id, runtimeRefreshKey, refresh, metis])
 
   useEffect(() => {
     setActiveTab(activetabindex);
@@ -407,6 +391,7 @@ const Modelling = (props: any) => {
 
     const paletteDiv = // this is the div for the palette with the types tab and the objects tab
       <Palette
+        runtimeHydrated
         key={`metamodel-palette-${runtimeRefreshKey}-${phFocus?.focusModel?.id || 'none'}`}
         myMetis={myMetis}
         metis={metis}
@@ -599,6 +584,7 @@ const Modelling = (props: any) => {
                 <Col className="col1 m-0 p-0 pl-0" xs="auto"> {/* Objects Palette */}
                   <div className="myPalette mt-0 mb-0 pt-0 pb-1" style={{ marginRight: "0px", minHeight: "7vh", backgroundColor: "#7ac", border: "solid 1px black" }}>
                     <Palette // this is the Objects Palette area
+                      runtimeHydrated
                       key={`objects-palette-${phFocus?.focusModel?.id || 'none'}`}
                       myMetis={myMetis}
                       metis={metis}

@@ -8,7 +8,9 @@ import * as go from 'gojs';
 const source = readFileSync(new URL('../../../src/akmm/ui_templates.ts', import.meta.url), 'utf8');
 const start = source.indexOf('export function groupTop2(');
 const end = source.indexOf('\nfunction groupPortResizeAdornment(', start);
-const compiled = ts.transpileModule(source.slice(start, end).replace('export function', 'function'), {
+const titleBindings = source.slice(source.indexOf('function objectTitleBindings('), source.indexOf('let myDiagram:'));
+const groupTemplate = source.slice(start, end).replace('export function', 'function');
+const compiled = ts.transpileModule(titleBindings + groupTemplate, {
   compilerOptions: { target: ts.ScriptTarget.ES2020 },
 }).outputText;
 // Only unrelated header/image helpers are replaced; the production frame and
@@ -94,4 +96,23 @@ test('collapsed container image stays inside the inner frame', () => {
   container.isSubGraphExpanded = true;
   container.ensureBounds();
   assert.equal(image.visible, false);
+});
+
+test('Ontology container titles use the display label without replacing the technical name', () => {
+  const diagram = setup(context.groupTop2);
+  const container = diagram.findNodeForKey('container');
+  const title = container.findObject('name');
+  assert.equal(title.text, 'Container');
+  assert.equal(title.editable, true);
+
+  diagram.model.setDataProperty(container.data, 'ontologyDisplayName', 'Editorial Page');
+  assert.equal(title.text, 'Editorial Page');
+  assert.equal(title.editable, false);
+  assert.equal(container.data.name, 'Container');
+
+  diagram.model.setDataProperty(container.data, 'ontologyDisplayName', '');
+  assert.equal(title.text, 'Container');
+  assert.equal(title.editable, true);
+  title.text = 'TechnicalName';
+  assert.equal(container.data.name, 'TechnicalName');
 });

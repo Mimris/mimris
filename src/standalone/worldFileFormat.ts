@@ -146,15 +146,73 @@ export function parseWorldFile(text: string, allowLegacy = false): JsonObject | 
     return snapshot;
 }
 
+const records = (value: unknown): JsonObject[] => Array.isArray(value) ? value.filter(isJsonObject) : [];
+
+function linkedOperationalMetamodels(snapshot: JsonObject, metis: JsonObject): JsonObject[] {
+    const world = record(snapshot.world);
+    const operational = record(record(world.blueprint ?? snapshot.blueprint).operationalModel);
+    const missingRefs = new Set(records(metis.models).map(model => model.metamodelRef ?? model.metamodelId));
+    for (const metamodel of records(metis.metamodels)) missingRefs.delete(metamodel.id);
+    const candidates = [
+        ...records(record(operational.metis).metamodels),
+        ...records(operational.mommConfigurations).map(configuration => record(configuration.metamodel)),
+    ];
+    return candidates.filter(metamodel => typeof metamodel.id === 'string' && missingRefs.delete(metamodel.id));
+}
+
+function withPaletteTypes(metamodel: JsonObject): JsonObject {
+    // Older exports may carry definitions without the legacy palette index.
+    if (metamodel.objecttypes0 !== undefined || !Array.isArray(metamodel.objecttypes)) return metamodel;
+    return { ...metamodel, objecttypes0: metamodel.objecttypes };
+}
+
+function withOverview(model: JsonObject): JsonObject {
+    if (records(model.modelviews).length > 0) return model;
+    const objects = records(model.objects).filter(object => !object.markedAsDeleted || object.markedAsDeleted === 'false');
+    if (!objects.length) return model;
+
+    const id = `${model.id}:overview`;
+    const columns = Math.min(5, Math.ceil(Math.sqrt(objects.length)));
+    const objectviews = objects.map((object, index) => ({
+        id: `${id}:object:${object.id}`,
+        name: object.name,
+        objectRef: object.id,
+        loc: `${(index % columns) * 295 + 55} ${Math.floor(index / columns) * 155 + 55}`,
+    }));
+    const objectviewByObject = new Map(objectviews.map(view => [view.objectRef, view.id]));
+    const relshipviews = records(model.relships).flatMap(relationship => {
+        if (relationship.markedAsDeleted && relationship.markedAsDeleted !== 'false') return [];
+        const fromobjviewRef = objectviewByObject.get(relationship.fromobjectRef);
+        const toobjviewRef = objectviewByObject.get(relationship.toobjectRef);
+        if (!fromobjviewRef || !toobjviewRef) return [];
+        return [{
+            id: `${id}:relationship:${relationship.id}`,
+            name: relationship.name,
+            relshipRef: relationship.id,
+            fromobjectRef: relationship.fromobjectRef,
+            toobjectRef: relationship.toobjectRef,
+            fromobjviewRef,
+            toobjviewRef,
+        }];
+    });
+    return { ...model, modelviews: [{ id, name: 'Overview', objectviews, relshipviews, showRelshipNames: true }] };
+}
+
 export function editableWorldProjection(snapshot: JsonObject): JsonObject {
     const world = record(snapshot.world);
     const worldModel = record(world.worldModel);
+    const sourceMetis = readWorldMetis(snapshot);
+    const metis = structuredClone({
+        ...sourceMetis,
+        models: records(sourceMetis.models).map(withOverview),
+        metamodels: [...records(sourceMetis.metamodels), ...linkedOperationalMetamodels(snapshot, sourceMetis)].map(withPaletteTypes),
+    });
     return {
         ...snapshot,
         workspace: { ...record(snapshot.workspace), activeMetisScope: 'world-model' },
         world: {
             ...world,
-            worldModel: { ...worldModel, metis: structuredClone(readWorldMetis(snapshot)) },
+            worldModel: { ...worldModel, metis },
         },
         focus: world.focus ?? snapshot.focus,
     };
@@ -198,7 +256,14 @@ export function buildWorldCopy(
     const name = typeof metis.name === 'string' ? metis.name : '';
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'model-world';
     const sourceMetis = readWorldMetis(original);
-    const mergedMetis = preserveModelFields(sourceMetis, metis);
+    const borrowed = new Map(linkedOperationalMetamodels(original, sourceMetis)
+        .map(metamodel => [metamodel.id, JSON.stringify(withPaletteTypes(metamodel))]));
+    const savedMetis = borrowed.size ? {
+        ...metis,
+        metamodels: records(metis.metamodels)
+            .filter(metamodel => borrowed.get(metamodel.id) !== JSON.stringify(metamodel)),
+    } : metis;
+    const mergedMetis = preserveModelFields(sourceMetis, savedMetis);
     const sameMetis = (value: unknown) => isJsonObject(value) &&
         (value === sourceMetis || JSON.stringify(value) === JSON.stringify(sourceMetis));
     const finalModel = { ...worldModel, metis: mergedMetis };

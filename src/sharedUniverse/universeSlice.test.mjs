@@ -47,6 +47,8 @@ const {
   normalizeModelviewObjectviewIdentities,
   loadLegacyUniverseSnapshot,
   openLegacyUniverseSnapshot,
+  receiveLiveWorldRevision,
+  setUniverseFocus,
   replaceUniversePhData,
   setUniversePhData,
   setUniverseState,
@@ -822,4 +824,31 @@ test('appearance override maps replace previous maps and remove flat copies whil
   const link = JSON.parse(JSON.stringify(relReset.world.worldModel.metis.models[0].modelviews[0].relshipviews[0]));
   assert.deepEqual(link.appearanceOverrides, {}); assert.deepEqual(link.points, [1, 2, 3, 4]);
   assert.equal(link.fromobjviewRef, 'ov-1'); assert.equal(link.toobjviewRef, 'ov-1'); assert.equal(link.fromPortid, 'p');
+});
+
+test('live revision replaces the World Model and retains the selected model view', () => {
+  const snapshot = {
+    phData: { metis: { models: [
+      { id: 'm1', name: 'Model', modelviews: [{ id: 'v1' }, { id: 'v2' }],
+        objects: [{ id: 'concept', name: 'EditorialPage', displayLabel: 'Editorial Page' }] },
+    ] } },
+    phFocus: { focusModel: { id: 'm1' }, focusModelview: { id: 'v1' } },
+    phSource: 'Disposable draft',
+  };
+  const initial = universeReducer(createState(), receiveLiveWorldRevision({ worldId: 'draft', revision: 1, snapshot }));
+  const selected = universeReducer(initial, setUniverseFocus({
+    focusModel: { id: 'm1' },
+    focusModelview: { id: 'v2' },
+  }));
+  const updated = structuredClone(snapshot);
+  updated.phData.metis.models[0].name = 'Renamed in Workspace';
+  updated.phData.metis.models[0].objects[0].displayLabel = 'Editorial page (revised)';
+  const revised = universeReducer(selected, receiveLiveWorldRevision({ worldId: 'draft', revision: 2, snapshot: updated }));
+  assert.equal(revised.world.worldModel.metis.models[0].name, 'Renamed in Workspace');
+  assert.deepEqual(revised.world.worldModel.metis.models[0].objects[0],
+    { id: 'concept', name: 'EditorialPage', displayLabel: 'Editorial page (revised)' });
+  assert.equal(revised.world.focus.focusModelview.id, 'v2');
+  assert.equal(revised.compatibility.phDataMetadata.liveWorldRevision.revision, 2);
+  assert.equal(universeReducer(revised, receiveLiveWorldRevision({ worldId: 'draft', revision: 1, snapshot })), revised);
+  assert.equal(universeReducer(revised, receiveLiveWorldRevision({ worldId: 'another-draft', revision: 3, snapshot })), revised);
 });

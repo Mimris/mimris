@@ -4,6 +4,7 @@
 *  Copyright (C) 1998-2020 by Northwoods Software Corporation. All Rights Reserved.
 */
 
+import { preserveDiagramRuntimeReferences } from '../gojs/diagramDataClone.js';
 import { normalizeEmptyBooleanFieldsInPlace } from '../runtime/paletteData.js';
 import { getNodeIdentityAliases as getDiagramNodeAliases, releaseNodeDragProtection } from '../gojs/nodeIdentity.js';
 import * as go from 'gojs';
@@ -90,9 +91,10 @@ installSafeLinkCategoryGuard();
 
 function normalizeDiagramNodeCategoryData(nodeDataArray: any[] | undefined): any[] {
   if (!Array.isArray(nodeDataArray)) return nodeDataArray as any;
+  const seen = new WeakSet<object>();
   return nodeDataArray.map((node) => {
     if (!node || typeof node !== 'object') return node;
-    normalizeEmptyBooleanFieldsInPlace(node);
+    normalizeEmptyBooleanFieldsInPlace(node, seen);
     const category = node.category || node.template || constants.gojs.C_NODETEMPLATE;
     if (typeof category === 'string' && category.length > 0 && node.category === category) {
       return node;
@@ -2040,7 +2042,9 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
 	        );
 	    }
 
-	    // Enforce lane membership on Shift-drag completion. Without this, nodes can be dragged across
+    preserveDiagramRuntimeReferences(myDiagram.model);
+
+    // Enforce lane membership on Shift-drag completion. Without this, nodes can be dragged across
 	    // lanes visually (Shift) but still keep their old `containingGroup`, causing the next drag to
 	    // clamp/snap back into the source lane.
 	    class SwimlaneDraggingTool extends go.DraggingTool {
@@ -13119,13 +13123,14 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
         let name = namelist[i];
         if (name === constants.types.AKM_ELEMENT)
           continue; // name = 'Default';
-        if (connectedRoles && connectedRoles.length > 0) {
+        const isTypeTab = i === namelist.length - 1 && name === 'Type';
+        if (!isTypeTab && connectedRoles && connectedRoles.length > 0) {
           if (i > 0) {
             let role = connectedRoles[i - 1];
             if (role) name = role;
           }
         }
-        const proptab = { tabName: name };
+        const proptab = { tabName: name, isTypeTab };
         selpropgroup.push(proptab);
       }
     }
@@ -13345,6 +13350,7 @@ class DiagramWrapper extends React.Component<DiagramProps, DiagramState> {
                 context={this.state.modalContext}
                 onInputChange={this.handleInputChange}
                 activeTab={this.state.currentActiveTab}
+                showObjectType={selpropgroup[this.state.currentActiveTab]?.isTypeTab}
               />
             </div>
         }

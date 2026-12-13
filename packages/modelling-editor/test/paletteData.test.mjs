@@ -38,3 +38,11 @@ test('palette change detection preserves shallow runtime comparison and NaN sema
   assert.equal(arePaletteArraysEquivalent([{ key: 'a' }], [{ key: 'b' }]), false);
   assert.equal(arePaletteArraysEquivalent([{}], []), false);
 });
+
+test('normalizing one diagram batch visits shared runtime objects once', () => {
+  let visits = 0;
+  const shared = { get visible() { visits++; return true; } };
+  const rows = Array.from({ length: 100 }, (_, key) => ({ key, shared }));
+  normalizePaletteNodeCategoryData(rows);
+  assert.equal(visits, 1);
+});

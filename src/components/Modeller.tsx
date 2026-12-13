@@ -147,13 +147,14 @@ const Modeller = React.forwardRef((props: any, ref) => {
     }, [editingModelviewId]);
 
     if (debug) console.log('102 Modeller: gojsmodel', props, gojsmodel, gojsmodel?.nodeDataArray);
-    const modelNodeDataArray = props.gojsSnapshot?.modelviewId === phFocus?.focusModelview?.id
-        ? props.gojsSnapshot?.nodes
-        : props.myMetis.gojsModel?.nodes;
-    const modelLinkDataArray = props.gojsSnapshot?.modelviewId === phFocus?.focusModelview?.id
-        ? props.gojsSnapshot?.links
-        : props.myMetis.gojsModel?.links;
-
+    const diagramSnapshot = props.gojsSnapshot;
+    const diagramReadyForFocus = !diagramSnapshot || (
+        diagramSnapshot.modelId === (focusModel?.id || null) &&
+        diagramSnapshot.modelviewId === (focusModelview?.id || null) &&
+        diagramSnapshot.refreshKey === (phFocus?.focusRefresh?.id || 'initial')
+    );
+    const modelNodeDataArray = diagramSnapshot?.nodes ?? props.myMetis.gojsModel?.nodes;
+    const modelLinkDataArray = diagramSnapshot?.links ?? props.myMetis.gojsModel?.links;
 
     const showDeleted = phUser?.focusUser?.diagram?.showDeleted
     const showModified = phUser?.focusUser?.diagram?.showModified
@@ -501,7 +502,7 @@ const Modeller = React.forwardRef((props: any, ref) => {
         (model?.id && props.myMetis?.findModel(model.id)) ||
         props.myMetis?.currentModel ||
         model;
-    const { nodeArray, linkArray } = uib.buildObjectPalette(myModel?.objects, myModel?.relships || []);
+    const { nodeArray, linkArray } = uib.buildObjectPalette(myModel?.objects, myModel?.relships || [], false, myModel);
 
 
     // Map object IDs to their corresponding GoJS node keys
@@ -534,12 +535,14 @@ const Modeller = React.forwardRef((props: any, ref) => {
                 objectviewsInThisModelview?.find((ov: any) => ov?.objectRef === obj?.id)
             );
             const mvfilteredArr = objectsInThisModelview?.map((o) =>
-                initialArr?.find((node: { id: any }) => node && node?.typename === o?.typeName && node?.name === o?.name)
+                initialArr?.find(node => node?.objRef === o.id)
             );
             if (debug) console.log('365 Modeller ofilteredOnTypes', mvfilteredArr);
             setGojsobjects({ nodeDataArray: mvfilteredArr, linkDataArray: ldArr });
         } else if (selectedOption === 'Sorted alphabetical') {
-            const sortedArr = initialArr?.sort((a: { name: string }, b: { name: string }) => (a.name > b.name ? 1 : -1));
+            const sortedArr = initialArr?.sort((a, b) =>
+                (a.ontologyDisplayName || a.name).localeCompare(b.ontologyDisplayName || b.name)
+            );
             setGojsobjects({ nodeDataArray: sortedArr, linkDataArray: ldArr });
             if (debug) console.log('370 Modeller ofilteredOnTypes', sortedArr);
         } else if (selectedOption === 'Sorted by type') {
@@ -816,8 +819,7 @@ To change Modelview name, rigth click the background below and select 'Edit Mode
                         } */}
                         <Col className="me-1 my-1 p-1 border" xe="auto" >
                             <div className="workpad bg-white border-light mt-0 pe-0">
-                                {/* {props.myMetis.gojsModel.nodes[0].name} */}
-                                <GoJSApp
+                                {diagramReadyForFocus && <GoJSApp
                                     key={`${phFocus?.focusRefresh?.id || 'initial'}:${phFocus?.focusModel?.id || 'model'}:${phFocus?.focusModelview?.id || 'modelview'}`}
                                     nodeDataArray={modelNodeDataArray}
                                     linkDataArray={modelLinkDataArray}
@@ -828,7 +830,7 @@ To change Modelview name, rigth click the background below and select 'Edit Mode
                                     modelType={phFocus.focusTab}
                                     onExportSvgReady={handleExportSvgReady}
                                     diagramStyle={{ height: "83vh" }}
-                                />
+                                />}
                             </div>
                             <div className="smaller-div m-0 p-0">{footerButtonsDiv}</div>
                         </Col>

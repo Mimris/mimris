@@ -1289,6 +1289,7 @@ export class jsnPort {
 export class jsnObject {
     id:              string;
     name:            string;
+    declare displayLabel?: string;
     description:     string;
     text:            string;
     abstract:        boolean;
@@ -1305,6 +1306,7 @@ export class jsnObject {
     constructor(object: akm.cxObject) {
         this.id              = object.id;
         this.name            = object.name;
+        if (typeof object.displayLabel === 'string') this.displayLabel = object.displayLabel;
         this.description     = object.description ? object.description : "";
         this.abstract        = object.abstract;
         this.viewkind        = object.viewkind;
@@ -1326,6 +1328,7 @@ export class jsnObject {
                 case 'id':
                 case 'name':
                 case 'description':
+                case 'displayLabel':
                 case 'abstract':
                 case 'viewkind':
                 case 'allProperties':
@@ -2226,6 +2229,7 @@ export class jsnImportMetis {
                     ? item.name
                     : objtype.name;
                 let obj = new akm.cxObject(item.id, objectName, objtype, item.description);
+                if (typeof item.displayLabel === 'string') obj.displayLabel = item.displayLabel;
                 obj.setType(objtype);
                 // EntityType presentation belongs to the semantic TYPE object.
                 // Keep these source defaults on import so Generate Metamodel can

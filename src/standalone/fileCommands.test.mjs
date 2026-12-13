@@ -145,3 +145,50 @@ test('legacy imports retain both readers and save the current editor state as a 
   assert.equal(copy.world.worldDefinition.domain.name, 'Imported');
   assert.equal(copy.phData, undefined);
 });
+
+test('World files restore an Ontology overview and resolve linked operational palette types', async () => {
+  const s = setup();
+  const metis = s.source.world.worldModel.metis;
+  metis.models.push(
+    {
+      id: 'ontology', metamodelRef: 'ontology-meta',
+      objects: [{ id: 'a', name: 'EditorialPage', displayLabel: 'Editorial Page' }, { id: 'b', name: 'Experience' }],
+      relships: [{ id: 'r', fromobjectRef: 'a', toobjectRef: 'b' }],
+      modelviews: [],
+    },
+    { id: 'ocim', metamodelRef: 'ocim-meta', modelviews: [{ id: 'config', name: 'Config' }] },
+  );
+  metis.metamodels.push({ id: 'ontology-meta', objecttypes: [{ id: 'concept', name: 'Concept' }] });
+  s.source.world.blueprint.operationalModel = {
+    metis: { metamodels: [
+      { id: 'ocim-meta', objecttypes: [{ id: 'mechanism', name: 'Mechanism' }] },
+      { id: 'unrelated' },
+    ] },
+  };
+
+  await s.commands.openWorld(asFile('fixture.json', s.source));
+  const loaded = core.selectMimrisCompatibilityProps(s.host.getState()).phData.metis;
+  const ontology = loaded.models.find(model => model.id === 'ontology');
+  assert.equal(ontology.objects[0].name, 'EditorialPage');
+  assert.equal(ontology.objects[0].displayLabel, 'Editorial Page');
+  const overview = ontology.modelviews[0];
+  assert.equal(overview.name, 'Overview');
+  assert.equal(overview.objectviews.map(view => view.objectRef).join(','), 'a,b');
+  assert.equal(overview.relshipviews[0].relshipRef, 'r');
+  assert.equal(overview.relshipviews[0].fromobjviewRef, overview.objectviews[0].id);
+  assert.equal(overview.relshipviews[0].toobjviewRef, overview.objectviews[1].id);
+  assert.equal(loaded.models.find(model => model.id === 'ocim').modelviews[0].id, 'config');
+  assert.equal(loaded.metamodels.find(meta => meta.id === 'ontology-meta').objecttypes0[0].id, 'concept');
+  assert.equal(loaded.metamodels.find(meta => meta.id === 'ocim-meta').objecttypes0[0].id, 'mechanism');
+  assert.equal(loaded.metamodels.some(meta => meta.id === 'unrelated'), false);
+
+  s.commands.saveWorldCopy();
+  const copy = JSON.parse(await s.downloads[0].blob.text());
+  const savedOntology = copy.world.worldModel.metis.models.find(model => model.id === 'ontology');
+  assert.equal(savedOntology.modelviews[0].id, overview.id);
+  assert.deepEqual(savedOntology.objects, ontology.objects);
+  assert.deepEqual(savedOntology.relships, ontology.relships);
+  assert.equal(copy.world.worldModel.metis.metamodels.some(meta => meta.id === 'ocim-meta'), false);
+  assert.deepEqual(copy.world.blueprint.operationalModel, s.source.world.blueprint.operationalModel);
+  assert.equal(metis.models.find(model => model.id === 'ontology').modelviews.length, 0);
+});

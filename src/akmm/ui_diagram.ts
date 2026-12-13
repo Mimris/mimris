@@ -3991,7 +3991,7 @@ export function updateNodeAndView(gjsNode: any, goNode: gjs.goObjectNode | null,
         if (ndata?.key === nodeKey) {
             const sourceNode = goNode || ndata || gjsNode;
             for (let prop in sourceNode) {
-                if (prop !== 'key') {
+                if (prop !== 'key' && prop !== 'ontologyDisplayName') {
                     if (!(typeof prop === 'object')) {
                         try {
                             if (!typeview || gjsNode[prop] !== typeview[prop] || typeview[prop] === "") {

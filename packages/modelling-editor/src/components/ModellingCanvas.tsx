@@ -197,9 +197,10 @@ interface AppState {
 
 function normalizeNodeCategoryData(nodeDataArray: any[] | undefined): any[] {
   if (!Array.isArray(nodeDataArray)) return nodeDataArray as any;
+  const seen = new WeakSet<object>();
   return nodeDataArray.map((node) => {
     if (!node || typeof node !== 'object') return node;
-    normalizeEmptyBooleanFieldsInPlace(node);
+    normalizeEmptyBooleanFieldsInPlace(node, seen);
     const category = node.category || node.template || constants.gojs.C_NODETEMPLATE;
     if (typeof category === 'string' && category.length > 0 && node.category === category) {
       return node;

@@ -4,9 +4,10 @@ import { normalizeEmptyBooleanFieldsInPlace } from './paletteData.js';
 
 export function normalizeLinkPortData(linkDataArray: any[] | undefined): any[] {
   if (!Array.isArray(linkDataArray)) return linkDataArray as any;
+  const seen = new WeakSet<object>();
   return linkDataArray.map((link) => {
     if (!link || typeof link !== "object") return link;
-    normalizeEmptyBooleanFieldsInPlace(link);
+    normalizeEmptyBooleanFieldsInPlace(link, seen);
     const normalizedFromPort = typeof link.fromPort === "string" ? link.fromPort : "";
     const normalizedToPort = typeof link.toPort === "string" ? link.toPort : "";
     const normalizedPoints = normalizeLinkPoints(link.points);

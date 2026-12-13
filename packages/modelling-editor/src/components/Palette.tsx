@@ -1,6 +1,7 @@
 // @ts-nocheck
 'use client';
 /* Copyright (C) 1998-2020 by Northwoods Software Corporation. All Rights Reserved. */
+import { preserveDiagramRuntimeReferences } from '../gojs/diagramDataClone.js';
 import * as go from 'gojs';
 import { ReactDiagram } from 'gojs-react';
 import * as React from 'react';
@@ -468,6 +469,8 @@ class PaletteWrapper extends React.Component<PaletteWrapperProps, {}> {
             scale: 1, // baseline scale; we nudge it after the initial layout
           });
 
+      preserveDiagramRuntimeReferences(myPalette.model);
+
       let paletteNodeTemplate: any;
       paletteNodeTemplate =
         $(go.Node, "Auto",
@@ -609,7 +612,7 @@ class PaletteWrapper extends React.Component<PaletteWrapperProps, {}> {
                   minSize: new go.Size(14, 16),
                   isMultiline: true,
                 },
-                new go.Binding("text", "name").makeTwoWay()
+                new go.Binding("text", "", data => data.ontologyDisplayName || data.name)
               ),
             ),
           ),

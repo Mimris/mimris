@@ -15,6 +15,16 @@ const $ = go.GraphObject.make;
 
 // require('gojs/extensions/Figures.js');
 
+function objectTitleBindings() {
+    return [
+        new go.Binding("text", "", data => data.ontologyDisplayName || data.name)
+            .makeTwoWay((name, data, model) => {
+                if (!data.ontologyDisplayName) model.set(data, "name", name);
+            }),
+        new go.Binding("editable", "ontologyDisplayName", label => !label),
+    ];
+}
+
 let myDiagram: go.Diagram;
 
 const KAPPA = 4 * ((Math.sqrt(2) - 1) / 3);
@@ -679,7 +689,7 @@ export function groupTop1(contextMenu: any, notation: string) {
                         stretch: go.GraphObject.Horizontal,
                         name: "name",
                     },
-                    new go.Binding("text", "name").makeTwoWay(),
+                    ...objectTitleBindings(),
                     new go.Binding("stroke", "textcolor").makeTwoWay(),
                     new go.Binding("visible", "isSubGraphExpanded", (v) => asBoolean(v, false)).ofObject(),
                 ),
@@ -700,7 +710,7 @@ export function groupTop1(contextMenu: any, notation: string) {
                         stretch: go.GraphObject.None,
                         name: "name"
                     },        
-                    new go.Binding("text", "name").makeTwoWay(),
+                    ...objectTitleBindings(),
                     new go.Binding("stroke", "textcolor").makeTwoWay(),
                     new go.Binding('visible', 'isSubGraphExpanded', function (e) { return !e; }).ofObject(),
                 ),
@@ -926,7 +936,7 @@ export function groupTop2(
                             name: "name"
                         },
                         new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                        new go.Binding("text", "name").makeTwoWay(),
+                        ...objectTitleBindings(),
                         new go.Binding("stroke", "textcolor").makeTwoWay(),
                         new go.Binding("visible", "isSubGraphExpanded", (v) => asBoolean(v, false)).ofObject(),
                     ),
@@ -946,7 +956,7 @@ export function groupTop2(
                             name: "name",
                         },
                         new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                        new go.Binding("text", "name").makeTwoWay(),
+                        ...objectTitleBindings(),
                         new go.Binding("stroke", "textcolor").makeTwoWay(),
                         new go.Binding('visible', 'isSubGraphExpanded', function (e) { return !e; }).ofObject(),
                     ),
@@ -1113,7 +1123,7 @@ export function groupTop3(contextMenu: any, notation: string, textscale: number)
                         name: "name"
                     },        
                     new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                    new go.Binding("text", "name").makeTwoWay(),
+                    ...objectTitleBindings(),
                     new go.Binding("stroke", "strokecolor", s => s || "lightgray").makeTwoWay(),
                     new go.Binding("visible", "isSubGraphExpanded", (v) => asBoolean(v, false)).ofObject(),
                     ),
@@ -1134,7 +1144,7 @@ export function groupTop3(contextMenu: any, notation: string, textscale: number)
                         name: "name",
                     },        
                     new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                    new go.Binding("text", "name").makeTwoWay(),
+                    ...objectTitleBindings(),
                     new go.Binding("stroke", "strokecolor", s => s || "lightgray").makeTwoWay(),
                     new go.Binding('visible', 'isSubGraphExpanded', 
                         function (e) { return !e; }).ofObject(),
@@ -1355,7 +1365,7 @@ export function laneTop(contextMenu: any, notation: string, textscale: number) {
                             name: "name",
                         },
                         new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                        new go.Binding("text", "name").makeTwoWay(),
+                        ...objectTitleBindings(),
                         new go.Binding("stroke", "strokecolor").makeTwoWay(),
                     ),
                 ),
@@ -1537,7 +1547,7 @@ export function poolTop(contextMenu: any, notation: string, textscale: number) {
                             name: "name",
                         },
                         new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                        new go.Binding("text", "name").makeTwoWay(),
+                        ...objectTitleBindings(),
                         new go.Binding("stroke", "strokecolor").makeTwoWay(),
                         new go.Binding("visible", "isSubGraphExpanded", (v) => asBoolean(v, false)).ofObject(),
                     ),
@@ -1558,7 +1568,7 @@ export function poolTop(contextMenu: any, notation: string, textscale: number) {
                             name: "name",
                         },
                         new go.Binding("background", "fillcolor", (c) => sanitizeColor(c)),
-                        new go.Binding("text", "name").makeTwoWay(),
+                        ...objectTitleBindings(),
                         new go.Binding("stroke", "strokecolor").makeTwoWay(),
                         new go.Binding("visible", "isSubGraphExpanded", function (e) { return !e; }).ofObject(),
                     ),
@@ -1884,7 +1894,7 @@ function addNodeText0(contextMenu: any) {
                 name: "name",
                 stroke: "black"
             },        
-            new go.Binding("text", "name").makeTwoWay(),
+            ...objectTitleBindings(),
             new go.Binding("stroke", "textcolor", s => s || "black")
         ),
         // $(go.TextBlock, textStyle(), // the typename  --------------------
@@ -1935,7 +1945,7 @@ function addNodeText(contextMenu: any, typeviewContextMenu: any) {
                 name: "name",
                 stroke: "black"
             },        
-            new go.Binding("text", "name").makeTwoWay(),
+            ...objectTitleBindings(),
             new go.Binding("stroke", "textcolor", s => s || "black")
         ),
         $(go.TextBlock, textStyle(), // the typename  --------------------
@@ -3346,7 +3356,7 @@ export function addNodeTemplates(nodeTemplateMap: any, contextMenu: any, portCon
                     // wrap: go.TextBlock.WrapFit,
                     name: "name"
                 },        
-                new go.Binding("text", "name").makeTwoWay(),
+                ...objectTitleBindings(),
                 new go.Binding("stroke", "textcolor").makeTwoWay()
                 ),
                 $(go.TextBlock, textStyle(), // the typename  --------------------
@@ -3457,7 +3467,7 @@ export function addNodeTemplates(nodeTemplateMap: any, contextMenu: any, portCon
                     margin: new go.Margin(2,2,2,2),
                     name: "name"
                 },        
-                new go.Binding("text", "name").makeTwoWay(),
+                ...objectTitleBindings(),
                 new go.Binding("stroke", "textcolor").makeTwoWay(),
                 ),
             ),
@@ -3557,7 +3567,7 @@ export function addNodeTemplates(nodeTemplateMap: any, contextMenu: any, portCon
                     // wrap: go.TextBlock.WrapFit,
                     name: "name"
                 },        
-                new go.Binding("text", "name").makeTwoWay(),
+                ...objectTitleBindings(),
                 new go.Binding("stroke", "textcolor")
                 ),
             ),
@@ -4124,7 +4134,7 @@ export function addNodeTemplates(nodeTemplateMap: any, contextMenu: any, portCon
                         editable: true, 
                         isMultiline: true,  // don't allow newlines in text
                     },
-                new go.Binding("text", "name").makeTwoWay(),
+                ...objectTitleBindings(),
                 )
             ),  // end Auto Panel body
 
@@ -4253,7 +4263,7 @@ export function addNodeTemplates(nodeTemplateMap: any, contextMenu: any, portCon
                         editable: true, 
                         isMultiline: true,  // don't allow newlines in text
                     },
-                    new go.Binding("text", "name").makeTwoWay(),
+                    ...objectTitleBindings(),
                 )
             ),  // end Auto Panel body
         )    

@@ -11,6 +11,7 @@ export interface SelectionInspectorProps {
   selectedData: any;
   context: any;
   activeTab: "0";
+  showObjectType?: boolean;
   onInputChange: (props: any, value: string, isBlur: boolean) => void;
 }
 
@@ -231,6 +232,23 @@ class SelectionInspector extends React.PureComponent<SelectionInspectorProps, {}
   private renderObjectDetails() {
     const context1 = this.props.context;
     const what = context1.what;
+    if (what === 'editObject' && this.props.showObjectType) {
+      const { object, objecttype } = context1.myContext;
+      const type = objecttype ?? object?.type;
+      const fields = [
+        { id: 'typeId', value: type?.id ?? object?.typeRef, type: 'text', description: 'Object type identifier' },
+        { id: 'typeName', value: type?.name ?? object?.typeName, type: 'text', description: 'Object type name' },
+        { id: 'typeDescription', value: type?.description ?? object?.typeDescription, type: 'textarea', description: 'Object type description' },
+      ];
+      return fields.map(field => (
+        <InspectorRow
+          key={field.id}
+          {...field}
+          value={field.value ?? ''}
+          disabled
+        />
+      ));
+    }
     let dets = [];
     if (what === 'editObject' || what === 'editRelationship') {
       // Edit object
@@ -614,6 +632,11 @@ class SelectionInspector extends React.PureComponent<SelectionInspectorProps, {}
     proplist = uniquelist;
     propIdent = new akm.cxIdent(propNo, "id");
     proplist.push(propIdent);
+    const isObjectDetails = what === 'editObject' && Number(activeTab) === 0;
+    if (isObjectDetails && !proplist.some(property => property.name === 'displayLabel')) {
+      const afterName = proplist.findIndex(property => property.name === 'name') + 1;
+      proplist.splice(afterName, 0, new akm.cxIdent(++propNo, 'displayLabel'));
+    }
 
     // Now build the rows
     for (let n = 0; n < proplist?.length; n++) {
@@ -630,6 +653,22 @@ class SelectionInspector extends React.PureComponent<SelectionInspectorProps, {}
       let isCalculated = false;
 
       const k = proplist[n].name;
+      if (k === 'displayLabel' && what === 'editObject') {
+        if (isObjectDetails) {
+          dets.push(<InspectorRow
+            key={k}
+            id={k}
+            type="text"
+            value={inst1?.displayLabel ?? ''}
+            description="Optional display label"
+            pattern="."
+            obj={selObj}
+            context={context1}
+            onInputChange={this.props.onInputChange}
+          />);
+        }
+        continue;
+      }
       // Get property values
       if (properties?.length > 0) {
         for (let i = 0; i < properties.length; i++) {

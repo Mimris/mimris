@@ -388,3 +388,25 @@ test('editor hydration gives the real legacy importer detached data from a froze
   assert.notEqual(second.models[0].name, 'Runtime edit');
   assert.equal(JSON.stringify(snapshot), original);
 });
+
+test('Metis import initializes each model collection once in source order', () => {
+  const reads = new Map();
+  const modelIds = ['first', 'second', 'third'];
+  const models = modelIds.map(id => ({
+    id, name: id,
+    get objects() {
+      reads.set(id, (reads.get(id) ?? 0) + 1);
+      return [{ id: id + '-object', name: id }];
+    },
+    modelviews: [{ id: id + '-view', name: id }],
+  }));
+  const metis = new akm.cxMetis();
+  metis.initImport({ models, metamodels: [] }, true);
+  assert.deepEqual(Array.from(metis.models, model => model.id), modelIds);
+  for (const id of modelIds) {
+    assert.equal(reads.get(id), 1);
+    const model = metis.findModel(id);
+    assert.equal(model.findObject(id + '-object'), metis.findObject(id + '-object'));
+    assert.equal(model.findModelView(id + '-view').model, model);
+  }
+});
